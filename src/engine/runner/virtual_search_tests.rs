@@ -16,6 +16,7 @@ use winit::keyboard::{KeyCode, KeyLocation, PhysicalKey};
 
 mod live_offsets;
 mod raster;
+mod resource_budgets;
 
 const VIEWPORT: PhysicalSize<u32> = PhysicalSize::new(320, 360);
 const ITEMS: &[&str] = &[
@@ -139,6 +140,7 @@ fn item<'a, const COMBO: bool, const CAPTURED: bool, const EPOCH: u64>(
 }
 
 struct Model {
+    sections: Vec<crate::GridSection<'static>>,
     keys: Vec<VirtualItemKey>,
     family: Family,
     combo: bool,
@@ -166,6 +168,7 @@ impl AppLogic for VirtualSearchApp {
     type Message = Message;
     fn new(_: &mut FontSystem) -> Model {
         Model {
+            sections: Vec::new(),
             keys: (1..=8).map(|v| VirtualItemKey::new(v).unwrap()).collect(),
             family: Family::List,
             combo: false,
@@ -177,7 +180,13 @@ impl AppLogic for VirtualSearchApp {
         }
     }
     fn view(model: &mut Model) -> Widget<'_, Message> {
-        let items = KeyedVirtualItems::try_new(&model.keys, builder(model)).unwrap();
+        let items = KeyedVirtualItems::try_new(&model.keys, builder(model))
+            .unwrap()
+            .with_grid_sections(
+                crate::GridSections::try_new(&model.sections, model.keys.len(), Default::default())
+                    .unwrap(),
+            )
+            .unwrap();
         let style = Style {
             size: Size {
                 width: taffy::prelude::percent(1.0),
@@ -355,6 +364,7 @@ fn popup_row(r: &mut RutterRunner<VirtualSearchApp>) -> skia_safe::Rect {
     let row = search_option_rect(popup, 0);
     assert_eq!(
         hit_test_search_overlay(SearchOverlayHitInput {
+            renderer: Some(r.engine.image_cache.rich_text_renderer()),
             widget: &view,
             taffy: &r.engine.taffy,
             root: r.engine.last_root_node,

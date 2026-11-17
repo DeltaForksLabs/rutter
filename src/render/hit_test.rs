@@ -5,22 +5,16 @@
 // Rutter Framework — render/hit_test.rs
 // ============================================================
 
-use cosmic_text::FontSystem;
 use skia_safe::{Contains, Point, Rect as SkiaRect};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::collections::HashMap;
 use taffy::Direction;
 use taffy::prelude::{NodeId, TaffyTree};
 
 use crate::app::{ContextMenuTarget, ContextMenuVirtualItem};
-use crate::engine::widget_state::{
-    VirtualGridState, WidgetState, normalize_virtual_grid_columns, virtual_grid_cell_left,
-    virtual_grid_cell_width, virtual_grid_row_count,
-};
+use crate::engine::widget_state::{VirtualGridState, WidgetState, virtual_grid_row_count};
 use crate::i18n::LayoutDirection;
-use crate::layout::{
-    RutterContext, SCROLLBAR_W, VIRTUAL_GRID_GAP, build_taffy_tree_with_direction, compute_layout,
-};
-use crate::render::RichTextRenderer;
+use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
+use crate::render::RichTextResources;
 use crate::render::counter::{CounterSegment, counter_segment_at};
 use crate::widget::{
     DialogAction, DialogPosition, POPOVER_GAP, POPOVER_VIEWPORT_MARGIN, Widget,
@@ -168,6 +162,13 @@ pub enum PopoverOverlayHit<Msg> {
     Dismiss { id: u64, on_dismiss: Option<Msg> },
 }
 
+struct HitTestContext<'a, 'r> {
+    resources: &'a RichTextResources<'r>,
+    // Only an already captured gesture bypasses descendants of this collection.
+    // Fresh presses still give embedded controls their normal hit priority.
+    virtual_selection_capture: Option<u64>,
+}
+
 pub(crate) fn popover_rect(
     anchor_rect: SkiaRect,
     popup_size: (f32, f32),
@@ -309,6 +310,26 @@ pub fn hit_test_popover_overlay<Msg: Clone>(
     viewport_size: (f32, f32),
     widget_states: &HashMap<u64, WidgetState>,
 ) -> Option<PopoverOverlayHit<Msg>> {
+    hit_test_popover_overlay_with_resources(
+        widget,
+        taffy,
+        node_id,
+        mouse,
+        viewport_size,
+        widget_states,
+        &RichTextResources::new(None),
+    )
+}
+
+pub(crate) fn hit_test_popover_overlay_with_resources<Msg: Clone>(
+    widget: &Widget<Msg>,
+    taffy: &TaffyTree<RutterContext>,
+    node_id: NodeId,
+    mouse: Point,
+    viewport_size: (f32, f32),
+    widget_states: &HashMap<u64, WidgetState>,
+    resources: &RichTextResources<'_>,
+) -> Option<PopoverOverlayHit<Msg>> {
     let mut path = Vec::new();
     let mut any_open = false;
     let hit = hit_test_popover_overlay_impl(
@@ -321,6 +342,10 @@ pub fn hit_test_popover_overlay<Msg: Clone>(
         widget_states,
         &mut path,
         &mut any_open,
+        &HitTestContext {
+            resources,
+            virtual_selection_capture: None,
+        },
     );
     hit.or_else(|| {
         any_open.then_some(PopoverOverlayHit::Dismiss {
@@ -341,6 +366,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
     any_open: &mut bool,
+    resources: &HitTestContext<'_, '_>,
 ) -> Option<PopoverOverlayHit<Msg>> {
     let layout = taffy.layout(node_id).ok()?;
     let abs_pos = Point::new(abs.x + layout.location.x, abs.y + layout.location.y);
@@ -391,6 +417,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
                                 widget_states,
                                 path,
                                 any_open,
+                                resources,
                             );
                             if nested.is_some() {
                                 path.pop();
@@ -404,6 +431,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
                                 Point::new(rect.left, rect.top),
                                 widget_states,
                                 path,
+                                resources,
                             );
                             path.pop();
                             return Some(match content_hit {
@@ -428,6 +456,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
                     widget_states,
                     path,
                     any_open,
+                    resources,
                 );
                 path.pop();
                 if hit.is_some() {
@@ -457,6 +486,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
                     widget_states,
                     path,
                     any_open,
+                    resources,
                 );
                 path.pop();
                 if hit.is_some() {
@@ -484,6 +514,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
                 widget_states,
                 path,
                 any_open,
+                resources,
             );
             path.pop();
             hit
@@ -511,6 +542,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
                 widget_states,
                 path,
                 any_open,
+                resources,
             );
             path.pop();
             hit
@@ -534,6 +566,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
                 widget_states,
                 path,
                 any_open,
+                resources,
             );
             path.pop();
             hit
@@ -555,6 +588,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
                 widget_states,
                 path,
                 any_open,
+                resources,
             );
             path.pop();
             hit
@@ -571,10 +605,91 @@ pub fn hit_test<Msg: Clone>(
     abs: Point,
     widget_states: &HashMap<u64, WidgetState>,
 ) -> Option<HitResult<Msg>> {
-    let mut path = Vec::new();
-    hit_test_impl(widget, taffy, node_id, mouse, abs, widget_states, &mut path)
+    hit_test_with_resources(
+        widget,
+        taffy,
+        node_id,
+        mouse,
+        abs,
+        widget_states,
+        &RichTextResources::new(None),
+    )
 }
 
+pub(crate) fn hit_test_with_resources<Msg: Clone>(
+    widget: &Widget<Msg>,
+    taffy: &TaffyTree<RutterContext>,
+    node_id: NodeId,
+    mouse: Point,
+    abs: Point,
+    widget_states: &HashMap<u64, WidgetState>,
+    resources: &RichTextResources<'_>,
+) -> Option<HitResult<Msg>> {
+    let mut path = Vec::new();
+    hit_test_impl(
+        widget,
+        taffy,
+        node_id,
+        mouse,
+        abs,
+        widget_states,
+        &mut path,
+        &HitTestContext {
+            resources,
+            virtual_selection_capture: None,
+        },
+    )
+}
+
+/// Resolve a captured collection's endpoint through its live containing cell,
+/// not through embedded buttons/inputs. Ancestor clips and blocking overlays
+/// still use the ordinary hit traversal.
+pub(crate) fn hit_test_virtual_selection<Msg: Clone>(
+    widget: &Widget<Msg>,
+    taffy: &TaffyTree<RutterContext>,
+    node_id: NodeId,
+    mouse: Point,
+    widget_states: &HashMap<u64, WidgetState>,
+    id: u64,
+    resources: &RichTextResources<'_>,
+) -> Option<HitResult<Msg>> {
+    let context = HitTestContext {
+        resources,
+        virtual_selection_capture: Some(id),
+    };
+    let root = taffy.layout(node_id).ok()?;
+    let mut path = Vec::new();
+    let mut any_open = false;
+    let overlay = hit_test_popover_overlay_impl(
+        widget,
+        taffy,
+        node_id,
+        mouse,
+        Point::new(0.0, 0.0),
+        (root.size.width, root.size.height),
+        widget_states,
+        &mut path,
+        &mut any_open,
+        &context,
+    );
+    match overlay {
+        Some(PopoverOverlayHit::Content(hit)) => Some(hit),
+        Some(_) => None,
+        None if any_open => None,
+        None => hit_test_impl(
+            widget,
+            taffy,
+            node_id,
+            mouse,
+            Point::new(0.0, 0.0),
+            widget_states,
+            &mut path,
+            &context,
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn hit_test_impl<Msg: Clone>(
     widget: &Widget<Msg>,
     taffy: &TaffyTree<RutterContext>,
@@ -583,6 +698,7 @@ fn hit_test_impl<Msg: Clone>(
     abs: Point,
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
+    resources: &HitTestContext<'_, '_>,
 ) -> Option<HitResult<Msg>> {
     if matches!(widget, Widget::Disabled { .. }) {
         return None;
@@ -716,6 +832,7 @@ fn hit_test_impl<Msg: Clone>(
                 abs_pos,
                 widget_states,
                 path,
+                resources,
             );
             path.pop();
             hit.or_else(|| Some(HitResult::PointerRegion(widget.resolved_id(path).unwrap())))
@@ -739,6 +856,7 @@ fn hit_test_impl<Msg: Clone>(
                 Point::new(abs_pos.x, abs_pos.y - offset_y),
                 widget_states,
                 path,
+                resources,
             );
             path.pop();
             if let Some(result) = child_hit {
@@ -755,6 +873,7 @@ fn hit_test_impl<Msg: Clone>(
             abs_pos,
             widget_states,
             path,
+            resources,
         ),
         Widget::Table { model, options, .. } => table_hit(
             widget,
@@ -770,7 +889,16 @@ fn hit_test_impl<Msg: Clone>(
         Widget::Tooltip { child, .. } => {
             let ids = taffy.children(node_id).unwrap();
             path.push(0);
-            let result = hit_test_impl(child, taffy, ids[0], mouse, abs_pos, widget_states, path);
+            let result = hit_test_impl(
+                child,
+                taffy,
+                ids[0],
+                mouse,
+                abs_pos,
+                widget_states,
+                path,
+                resources,
+            );
             path.pop();
             result
         }
@@ -780,7 +908,16 @@ fn hit_test_impl<Msg: Clone>(
                 return None;
             }
             path.push(0);
-            let result = hit_test_impl(child, taffy, ids[0], mouse, abs_pos, widget_states, path);
+            let result = hit_test_impl(
+                child,
+                taffy,
+                ids[0],
+                mouse,
+                abs_pos,
+                widget_states,
+                path,
+                resources,
+            );
             path.pop();
             result
         }
@@ -796,6 +933,7 @@ fn hit_test_impl<Msg: Clone>(
                 abs_pos,
                 widget_states,
                 path,
+                resources,
             );
             path.pop();
             result
@@ -825,8 +963,16 @@ fn hit_test_impl<Msg: Clone>(
                 }
                 path.push(0);
                 // The child node already includes the Accordion header padding in its Taffy location.
-                let result =
-                    hit_test_impl(child, taffy, ids[0], mouse, abs_pos, widget_states, path);
+                let result = hit_test_impl(
+                    child,
+                    taffy,
+                    ids[0],
+                    mouse,
+                    abs_pos,
+                    widget_states,
+                    path,
+                    resources,
+                );
                 path.pop();
                 return result;
             }
@@ -875,6 +1021,7 @@ fn hit_test_impl<Msg: Clone>(
                 Point::new(abs_card.left, abs_card.top),
                 widget_states,
                 path,
+                resources,
             );
             path.pop();
             if child_hit.is_some() {
@@ -1011,6 +1158,7 @@ fn hit_test_impl<Msg: Clone>(
                     mouse,
                     widget_states,
                     path,
+                    resources,
                 );
                 pop_interactive_virtual_item_path(path);
                 result
@@ -1098,6 +1246,12 @@ fn hit_test_impl<Msg: Clone>(
             }) {
                 return None;
             }
+            if resources.virtual_selection_capture == Some(resolved_id) {
+                return index.map(|index| HitResult::VListSelect {
+                    id: resolved_id,
+                    index,
+                });
+            }
             let child_hit = index.and_then(|index| {
                 let item = items.build_item(index)?;
                 let key = items.key_at(index)?;
@@ -1120,6 +1274,7 @@ fn hit_test_impl<Msg: Clone>(
                     mouse,
                     widget_states,
                     path,
+                    resources,
                 );
                 pop_interactive_virtual_item_path(path);
                 result
@@ -1198,13 +1353,14 @@ fn hit_test_impl<Msg: Clone>(
             let grid_state = widget_states
                 .get(&resolved_id)
                 .and_then(WidgetState::as_vgrid);
-            let index = virtual_grid_item_index_at(
-                grid_state,
-                Point::new(mouse.x - abs_pos.x, mouse.y - abs_pos.y),
-                (layout.size.width, layout.size.height),
-                *item_height,
-                items.len(),
-                *columns,
+            let geometry = items.grid_geometry(*columns, *item_height);
+            let scroll_y = grid_state.map_or(0.0, |s| s.scroll_y);
+            let index = geometry.index_at(
+                mouse.x - abs_pos.x,
+                mouse.y - abs_pos.y,
+                layout.size.width,
+                scroll_y,
+                layout.size.height,
             );
             if index.is_some_and(|index| {
                 items
@@ -1213,19 +1369,21 @@ fn hit_test_impl<Msg: Clone>(
             }) {
                 return None;
             }
+            if resources.virtual_selection_capture == Some(resolved_id) {
+                return index.map(|index| HitResult::VGridSelect {
+                    id: resolved_id,
+                    index,
+                });
+            }
             let child_hit = index.and_then(|index| {
                 let item = items.build_item(index)?;
                 let key = items.key_at(index)?;
                 let scroll_y = grid_state.map(|state| state.scroll_y).unwrap_or(0.0);
-                let columns = normalize_virtual_grid_columns(*columns);
-                let row = index / columns;
-                let cell_h = (*item_height - VIRTUAL_GRID_GAP).max(12.0);
-                let origin = Point::new(
-                    abs_pos.x + virtual_grid_cell_left(index % columns, layout.size.width, columns),
-                    abs_pos.y + row as f32 * item_height - scroll_y + VIRTUAL_GRID_GAP * 0.5,
-                );
-                let size = (virtual_grid_cell_width(layout.size.width, columns), cell_h);
-                let bounds = SkiaRect::from_xywh(origin.x, origin.y, size.0, size.1);
+                let bounds = geometry
+                    .item_rect(index, layout.size.width, scroll_y)
+                    .with_offset((abs_pos.x, abs_pos.y));
+                let origin = Point::new(bounds.left, bounds.top);
+                let size = (bounds.width(), bounds.height());
                 if !bounds.contains(mouse) {
                     return None;
                 }
@@ -1238,6 +1396,7 @@ fn hit_test_impl<Msg: Clone>(
                     mouse,
                     widget_states,
                     path,
+                    resources,
                 );
                 pop_interactive_virtual_item_path(path);
                 result
@@ -1251,8 +1410,16 @@ fn hit_test_impl<Msg: Clone>(
             let ids = taffy.children(node_id).unwrap();
             for (i, child) in children.iter().enumerate().rev() {
                 path.push(i);
-                let result =
-                    hit_test_impl(child, taffy, ids[i], mouse, abs_pos, widget_states, path);
+                let result = hit_test_impl(
+                    child,
+                    taffy,
+                    ids[i],
+                    mouse,
+                    abs_pos,
+                    widget_states,
+                    path,
+                    resources,
+                );
                 path.pop();
                 if let Some(r) = result {
                     return Some(r);
@@ -1283,7 +1450,16 @@ fn hit_test_impl<Msg: Clone>(
             }
             let ids = taffy.children(node_id).unwrap();
             path.push(0);
-            let result = hit_test_impl(child, taffy, ids[0], mouse, abs_pos, widget_states, path);
+            let result = hit_test_impl(
+                child,
+                taffy,
+                ids[0],
+                mouse,
+                abs_pos,
+                widget_states,
+                path,
+                resources,
+            );
             path.pop();
             result
         }
@@ -1291,6 +1467,7 @@ fn hit_test_impl<Msg: Clone>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hit_interactive_virtual_item<Msg: Clone>(
     item: &Widget<Msg>,
     size: (f32, f32),
@@ -1299,24 +1476,26 @@ fn hit_interactive_virtual_item<Msg: Clone>(
     mouse: Point,
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
+    resources: &HitTestContext<'_, '_>,
 ) -> Option<HitResult<Msg>> {
     let mut item_taffy = TaffyTree::new();
-    let fonts = Rc::new(RefCell::new(FontSystem::new()));
-    let root = build_taffy_tree_with_direction(
-        &mut item_taffy,
-        item,
-        fonts.clone(),
-        widget_states,
-        direction,
-    );
-    compute_layout(
+    let root = build_layout_tree(&mut item_taffy, item, direction);
+    compute_layout_with_renderer(
         &mut item_taffy,
         root,
         virtual_item_physical_size(size),
-        fonts,
-        &RichTextRenderer::default(),
+        resources.resources.renderer(),
     );
-    hit_test_impl(item, &item_taffy, root, mouse, origin, widget_states, path)
+    hit_test_impl(
+        item,
+        &item_taffy,
+        root,
+        mouse,
+        origin,
+        widget_states,
+        path,
+        resources,
+    )
 }
 
 pub(crate) fn virtual_item_physical_size(size: (f32, f32)) -> PhysicalSize<u32> {
@@ -1459,6 +1638,7 @@ fn table_of_contents_hit<Msg: Clone>(
     table_abs: Point,
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
+    resources: &HitTestContext<'_, '_>,
 ) -> Option<HitResult<Msg>> {
     let table_id = widget.resolved_id(path)?;
     if let Some(hit) =
@@ -1486,6 +1666,7 @@ fn table_of_contents_hit<Msg: Clone>(
         table_id,
         widget_states,
         path,
+        resources,
     )
 }
 
@@ -1550,6 +1731,7 @@ fn table_of_contents_content_hit<Msg: Clone>(
     table_id: u64,
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
+    resources: &HitTestContext<'_, '_>,
 ) -> Option<HitResult<Msg>> {
     let nodes = layout_nodes(taffy, node_id)?;
     let viewport = taffy.layout(nodes.viewport).ok()?;
@@ -1580,6 +1762,7 @@ fn table_of_contents_content_hit<Msg: Clone>(
         Point::new(viewport_abs.x, viewport_abs.y - offset_y),
         widget_states,
         path,
+        resources,
     );
     path.pop();
     hit.or(Some(HitResult::ScrollFocus(table_id)))
@@ -2832,6 +3015,39 @@ fn find_context_menu_target_impl<Msg>(
                 })
             })
         }
+        Widget::InteractiveVirtualGridContent {
+            columns,
+            item_height,
+            items,
+            ..
+        }
+        | Widget::InteractiveVirtualGridContentWith {
+            columns,
+            item_height,
+            items,
+            ..
+        } => {
+            let collection_id = widget.resolved_id(path).unwrap();
+            let scroll = widget_states
+                .get(&collection_id)
+                .and_then(WidgetState::as_vgrid)
+                .map_or(0.0, |s| s.scroll_y);
+            items
+                .grid_geometry(*columns, *item_height)
+                .index_at(
+                    mouse.x - abs_pos.x,
+                    mouse.y - abs_pos.y,
+                    layout.size.width,
+                    scroll,
+                    layout.size.height,
+                )
+                .map(|index| {
+                    ContextMenuTargetSearchResult::VirtualItem(ContextMenuVirtualItem::Grid {
+                        collection_id,
+                        index,
+                    })
+                })
+        }
         _ => None,
     }
 }
@@ -2849,6 +3065,11 @@ fn find_scroll_focus_impl<Msg>(
     let abs_pos = Point::new(abs.x + layout.location.x, abs.y + layout.location.y);
     let rect = SkiaRect::from_xywh(abs_pos.x, abs_pos.y, layout.size.width, layout.size.height);
     if !rect.contains(mouse) {
+        return None;
+    }
+    if let Widget::Container { radius, .. } = widget
+        && !rounded_rect_contains(rect, *radius, mouse)
+    {
         return None;
     }
 
@@ -2892,7 +3113,11 @@ fn find_scroll_focus_impl<Msg>(
         | Widget::VirtualGridWith { .. }
         | Widget::VirtualGridContentWith { .. }
         | Widget::CarouselViewWith { .. }
-        | Widget::CarouselView { .. } => Some(widget.resolved_id(path).unwrap()),
+        | Widget::CarouselView { .. }
+        | Widget::InteractiveVirtualGridContent { .. }
+        | Widget::InteractiveVirtualGridContentWith { .. } => {
+            Some(widget.resolved_id(path).unwrap())
+        }
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             let ids = taffy.children(node_id).ok()?;
             for (i, child) in children.iter().enumerate().rev() {
@@ -3022,7 +3247,16 @@ pub fn find_scrollbar_drag_hit<Msg>(
     widget_states: &HashMap<u64, WidgetState>,
 ) -> Option<ScrollbarDragHit> {
     let mut path = Vec::new();
-    find_scrollbar_drag_hit_impl(widget, taffy, node_id, mouse, abs, widget_states, &mut path)
+    find_scrollbar_drag_hit_impl(
+        widget,
+        taffy,
+        node_id,
+        mouse,
+        abs,
+        widget_states,
+        &mut path,
+        &mut false,
+    )
 }
 
 fn scrollbar_drag_hit(
@@ -3091,6 +3325,7 @@ fn scrollbar_track_offset(
     thumb_top / travel * scrollable
 }
 
+#[allow(clippy::too_many_arguments)]
 fn find_scrollbar_drag_hit_impl<Msg>(
     widget: &Widget<Msg>,
     taffy: &TaffyTree<RutterContext>,
@@ -3099,6 +3334,7 @@ fn find_scrollbar_drag_hit_impl<Msg>(
     abs: Point,
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
+    blocked: &mut bool,
 ) -> Option<ScrollbarDragHit> {
     let layout = taffy.layout(node_id).ok()?;
     let abs_pos = Point::new(abs.x + layout.location.x, abs.y + layout.location.y);
@@ -3106,8 +3342,13 @@ fn find_scrollbar_drag_hit_impl<Msg>(
     if !rect.contains(mouse) {
         return None;
     }
+    if let Widget::Container { radius, .. } = widget
+        && !rounded_rect_contains(rect, *radius, mouse)
+    {
+        return None;
+    }
 
-    match widget {
+    let hit = match widget {
         Widget::ScrollView { child, .. } => {
             let resolved_id = widget.resolved_id(path).unwrap();
             let ids = taffy.children(node_id).ok()?;
@@ -3139,6 +3380,7 @@ fn find_scrollbar_drag_hit_impl<Msg>(
                 Point::new(abs_pos.x, abs_pos.y - s.offset_y),
                 widget_states,
                 path,
+                blocked,
             );
             path.pop();
             child_hit
@@ -3273,6 +3515,36 @@ fn find_scrollbar_drag_hit_impl<Msg>(
                 mouse,
             )
         }
+        Widget::InteractiveVirtualGridContent {
+            columns,
+            item_height,
+            items,
+            ..
+        }
+        | Widget::InteractiveVirtualGridContentWith {
+            columns,
+            item_height,
+            items,
+            ..
+        } => {
+            let id = widget.resolved_id(path).unwrap();
+            let state = widget_states.get(&id)?.as_vgrid()?;
+            let geometry = items.grid_geometry(*columns, *item_height);
+            let (_, thumb_y, thumb_h) = geometry.scrollbar(state.scroll_y, layout.size.height)?;
+            scrollbar_drag_hit(
+                id,
+                abs_pos,
+                (layout.size.width, layout.size.height),
+                ScrollbarMetrics {
+                    current_offset: state.scroll_y,
+                    viewport_h: layout.size.height,
+                    content_h: geometry.total_height,
+                    thumb_y,
+                    thumb_h,
+                },
+                mouse,
+            )
+        }
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             let ids = taffy.children(node_id).ok()?;
             for (i, child) in children.iter().enumerate().rev() {
@@ -3285,22 +3557,33 @@ fn find_scrollbar_drag_hit_impl<Msg>(
                     abs_pos,
                     widget_states,
                     path,
+                    blocked,
                 );
                 path.pop();
                 if let Some(hit) = result {
                     return Some(hit);
                 }
+                if *blocked {
+                    return None;
+                }
             }
+            None
+        }
+        Widget::PointerRegion { .. } | Widget::PointerRegionWith { .. }
+            if !widget.pointer_region_passes_to_child() =>
+        {
+            *blocked = true;
+            None
+        }
+        Widget::Custom { widget: custom, .. } if custom.interaction().supports_pointer() => {
+            *blocked = true;
             None
         }
         Widget::Container { child, .. }
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
-        | Widget::ContextMenu { child, .. }
-        | Widget::Accordion { child, .. }
-        | Widget::Modal { child, .. }
-        | Widget::Dialog { child, .. } => {
+        | Widget::ContextMenu { child, .. } => {
             let ids = taffy.children(node_id).ok()?;
             if ids.is_empty() {
                 return None;
@@ -3314,9 +3597,68 @@ fn find_scrollbar_drag_hit_impl<Msg>(
                 abs_pos,
                 widget_states,
                 path,
+                blocked,
             );
             path.pop();
             result
+        }
+        Widget::Accordion {
+            child, expanded, ..
+        } => {
+            if mouse.y - abs_pos.y < ACCORDION_HEADER_H {
+                *blocked = true;
+                return None;
+            }
+            if !expanded {
+                return None;
+            }
+            let child_node = *taffy.children(node_id).ok()?.first()?;
+            path.push(0);
+            let hit = find_scrollbar_drag_hit_impl(
+                child,
+                taffy,
+                child_node,
+                mouse,
+                abs_pos,
+                widget_states,
+                path,
+                blocked,
+            );
+            path.pop();
+            hit
+        }
+        Widget::Modal { child, visible, .. } | Widget::Dialog { child, visible, .. } => {
+            if !visible {
+                return None;
+            }
+            let child_node = *taffy.children(node_id).ok()?.first()?;
+            let child_layout = taffy.layout(child_node).ok()?;
+            let card = match widget {
+                Widget::Dialog { position, .. } => {
+                    dialog_card_rect(*position, (rect.width(), rect.height()))
+                }
+                _ => modal_card_rect(child_layout.size.height, (rect.width(), rect.height())),
+            }
+            .with_offset((abs_pos.x, abs_pos.y));
+            let hit = if card.contains(mouse) {
+                path.push(0);
+                let hit = find_scrollbar_drag_hit_impl(
+                    child,
+                    taffy,
+                    child_node,
+                    mouse,
+                    Point::new(card.left, card.top),
+                    widget_states,
+                    path,
+                    blocked,
+                );
+                path.pop();
+                hit
+            } else {
+                None
+            };
+            *blocked = true;
+            hit
         }
         Widget::Popover { anchor, .. } => {
             let ids = taffy.children(node_id).ok()?;
@@ -3330,12 +3672,19 @@ fn find_scrollbar_drag_hit_impl<Msg>(
                 abs_pos,
                 widget_states,
                 path,
+                blocked,
             );
             path.pop();
             result
         }
         _ => None,
+    };
+    // Foreground controls consume a pointer even when they have no scrollbar.
+    // Do not reinterpret "not a scrollbar" as permission to drag a sibling below.
+    if hit.is_none() && widget.keyboard_focus_id(path).is_some() {
+        *blocked = true;
     }
+    hit
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3528,6 +3877,7 @@ fn table_of_contents_nested_scrollbar_hit<Msg>(
         Point::new(viewport_abs.x, viewport_abs.y - offset_y),
         widget_states,
         path,
+        &mut false,
     );
     path.pop();
     hit

@@ -15,7 +15,11 @@ use taffy::prelude::{NodeId, TaffyTree};
 
 use super::RichTextRenderer;
 use super::overlay_canvas::logical_canvas_size;
-use super::select_overlay::collector::{SearchOverlay, collect_open_search_overlays};
+#[cfg(test)]
+use super::select_overlay::collector::collect_open_search_overlays;
+use super::select_overlay::collector::{
+    SearchOverlay, collect_open_search_overlays_with_resources,
+};
 use super::select_overlay::{
     SelectPopupLayout, draw_select_popup_border, draw_select_popup_surface,
     popup_layout_for_focus_with_window, select_option_at,
@@ -58,6 +62,7 @@ pub(crate) struct SearchOverlayHitInput<'render, 'widget, Msg> {
     pub(crate) focused_id: Option<u64>,
     pub(crate) mouse: Point,
     pub(crate) viewport: (f32, f32),
+    pub(crate) renderer: Option<&'render RichTextRenderer>,
 }
 
 pub(crate) fn draw_search_overlays<'render, 'widget, Msg>(
@@ -78,7 +83,7 @@ pub(crate) fn draw_search_overlays<'render, 'widget, Msg>(
         scale,
     } = input;
     let viewport = logical_canvas_size(canvas, scale);
-    let overlays = collect_open_search_overlays(
+    let overlays = collect_open_search_overlays_with_resources(
         widget,
         taffy,
         root,
@@ -86,6 +91,7 @@ pub(crate) fn draw_search_overlays<'render, 'widget, Msg>(
         input_states,
         focused_id,
         viewport,
+        &super::RichTextResources::new(Some(paragraph_renderer)),
     );
     if overlays.is_empty() {
         return;
@@ -112,7 +118,7 @@ pub(crate) fn draw_search_overlays<'render, 'widget, Msg>(
 pub(crate) fn hit_test_search_overlay<Msg>(
     input: SearchOverlayHitInput<'_, '_, Msg>,
 ) -> Option<SearchOverlayHit> {
-    let overlays = collect_open_search_overlays(
+    let overlays = collect_open_search_overlays_with_resources(
         input.widget,
         input.taffy,
         input.root,
@@ -120,6 +126,7 @@ pub(crate) fn hit_test_search_overlay<Msg>(
         input.input_states,
         input.focused_id,
         input.viewport,
+        &super::RichTextResources::new(input.renderer),
     );
     overlays
         .iter()

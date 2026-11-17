@@ -2,6 +2,51 @@
 use super::*;
 
 #[test]
+fn grid_sections_search_portals_follow_headers_regrouping_and_live_offsets() {
+    for captured in [false, true] {
+        let mut r = runner(Family::Grid, true, captured);
+        let id = field_id(&r);
+        let flat = popup_row(&mut r);
+        r.engine.app_state.sections = vec![
+            crate::GridSection {
+                key: VirtualItemKey::new(10).unwrap(),
+                first_index: 0,
+                label: "Folders",
+            },
+            crate::GridSection {
+                key: VirtualItemKey::new(20).unwrap(),
+                first_index: 3,
+                label: "Files",
+            },
+        ];
+        publish(&mut r);
+        assert_eq!(id, field_id(&r));
+        let sectioned = popup_row(&mut r);
+        assert!((sectioned.top - flat.top - 40.0).abs() <= 1.0);
+        let revision = r.engine.layout_revision;
+        r.engine
+            .widget_states
+            .get_mut(&COLLECTION)
+            .unwrap()
+            .as_vgrid_mut()
+            .unwrap()
+            .scroll_y = 12.5;
+        let moved = popup_row(&mut r);
+        assert!((moved.top - sectioned.top + 12.5).abs() <= 1.0);
+        let options = published_options(&mut r);
+        assert!((options[0].1.bounds().unwrap().y0 - moved.top as f64).abs() <= 1.0);
+        assert_eq!(revision, r.engine.layout_revision);
+        r.engine.app_state.fresh = true;
+        r.engine.layout_dirty = true;
+        action(&mut r, options[1].0, Action::Click);
+        assert_eq!(
+            r.engine.app_state.messages,
+            vec![Message::Pick(if captured { 7 } else { 0 }, 2)]
+        );
+    }
+}
+
+#[test]
 fn virtual_search_live_fractional_offsets_preserve_bounds_hits_and_current_selection() {
     for family in FAMILIES {
         for combo in [false, true] {

@@ -15,18 +15,7 @@ use winit::keyboard::{KeyCode, KeyLocation, PhysicalKey};
     reason = "Runner regressions embed the real view without starting its native event loop"
 )]
 mod dynamic_island_demo;
-#[path = "../../../examples/widgets/layout.rs"]
-#[expect(
-    dead_code,
-    reason = "Runner regressions reuse page composition, not the flow-row helper"
-)]
-mod layout;
-#[path = "../../../examples/widgets/theme_selector.rs"]
-#[expect(
-    dead_code,
-    reason = "Runner regressions embed only the multi-window demo, not the single-window theme test helper"
-)]
-mod theme_selector;
+use super::{layout, theme_selector};
 use dynamic_island_demo::{DynamicIslandDemo, IslandState, Message};
 
 struct Showcase;

@@ -1,7 +1,7 @@
 // Copyright (c) DeltaForks Labs
 // Licensed under the MIT License OR Apache-2.0.
 
-use winit::keyboard::{Key, ModifiersState};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{RutterRunner, is_activation_key};
 use crate::app::AppLogic;
@@ -11,8 +11,25 @@ use crate::engine::virtual_selection::{
 };
 use crate::engine::widget_state::WidgetState;
 
+#[cfg(test)]
+#[path = "keyed_selection_tests.rs"]
+mod keyed_selection_tests;
+
+#[cfg(test)]
+#[path = "nested_keyed_selection_tests.rs"]
+mod nested_keyed_selection_tests;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectionUpdate {
+    Gesture,
+    ActiveOnly,
+}
+
 impl<A: AppLogic + 'static> RutterRunner<A> {
     pub(super) fn select_virtual_multi_item(&mut self, id: u64, index: usize) -> bool {
+        if self.virtual_multi_item_disabled(id, index) {
+            return false;
+        }
         let modifiers = self.engine.modifiers.state();
         let selected = self.update_virtual_multi_selection(id, |state, item_count| {
             state.begin_pointer_selection(
@@ -29,17 +46,37 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     pub(super) fn extend_virtual_multi_pointer_selection(&mut self, id: u64, index: usize) -> bool {
-        let Some(layout) = self
+        let Some(runtime) = self
             .engine
             .runtime_caches
             .virtual_multi_selections
             .get(&id)
-            .map(|runtime| runtime.layout)
+            .cloned()
         else {
             return false;
         };
+        if self
+            .engine
+            .virtual_multi_selection_states
+            .get(&id)
+            .is_some_and(|state| state.pointer_continuation_unchanged(index))
+        {
+            return true;
+        }
+        if self.virtual_multi_item_disabled(id, index) {
+            return true;
+        }
         self.update_virtual_multi_selection(id, |state, item_count| {
-            state.extend_pointer_selection(index, item_count, layout)
+            if let Some(geometry) = runtime.geometry.as_deref() {
+                state.extend_pointer_selection_with_geometry(
+                    index,
+                    item_count,
+                    runtime.layout,
+                    Some(geometry),
+                )
+            } else {
+                state.extend_pointer_selection(index, item_count, runtime.layout)
+            }
         })
     }
 
@@ -100,16 +137,19 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         runtime: &VirtualMultiSelectionRuntime<A::Message>,
     ) -> bool {
         if primary_selection_modifier(modifiers) && is_select_all_key(key) {
-            return !repeat && self.select_all_virtual_multi_items(id);
+            return repeat || self.select_all_virtual_multi_items(id);
         }
         if let Some(index) = self.virtual_multi_navigation_target(id, key, runtime) {
             return self.apply_virtual_multi_navigation(id, index, modifiers);
+        }
+        if runtime.geometry.is_some() && is_virtual_grid_navigation_key(key) {
+            return true;
         }
         self.apply_virtual_multi_activation(id, key, repeat, modifiers, runtime.item_count)
     }
 
     fn virtual_multi_navigation_target(
-        &self,
+        &mut self,
         id: u64,
         key: &Key,
         runtime: &VirtualMultiSelectionRuntime<A::Message>,
@@ -120,14 +160,39 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             .get(&id)
             .and_then(VirtualMultiSelectionState::active);
         let viewport_h = self.virtual_multi_viewport_height(id, runtime.layout);
-        virtual_selection_navigation_index(
-            runtime.layout,
-            key,
-            active,
-            runtime.item_count,
-            viewport_h,
-            runtime.item_height,
-        )
+        let Some(geometry) = &runtime.geometry else {
+            return virtual_selection_navigation_index(
+                runtime.layout,
+                key,
+                active,
+                runtime.item_count,
+                viewport_h,
+                runtime.item_height,
+            );
+        };
+        let mut target = geometry.navigation(key, active, viewport_h)?;
+        let widget = A::view(&mut self.engine.app_state);
+        loop {
+            if !widget.interactive_item_disabled(id, target, &self.engine.widget_states) {
+                return Some(target);
+            }
+            let next = match key {
+                Key::Named(NamedKey::Home | NamedKey::ArrowRight) => {
+                    (target + 1).min(runtime.item_count - 1)
+                }
+                Key::Named(NamedKey::End | NamedKey::ArrowLeft) => target.saturating_sub(1),
+                Key::Named(NamedKey::ArrowUp | NamedKey::PageUp) => {
+                    geometry.vertical(target, false)
+                }
+                _ => geometry.vertical(target, true),
+            };
+            if next == target {
+                return active.filter(|&index| {
+                    !widget.interactive_item_disabled(id, index, &self.engine.widget_states)
+                });
+            }
+            target = next;
+        }
     }
 
     fn apply_virtual_multi_navigation(
@@ -137,10 +202,14 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         modifiers: ModifiersState,
     ) -> bool {
         if primary_selection_modifier(modifiers) && !modifiers.shift_key() {
-            return self.update_virtual_multi_selection(id, |state, item_count| {
-                state.move_active(index, item_count);
-                None
-            });
+            return self.update_virtual_multi_selection_action(
+                id,
+                SelectionUpdate::ActiveOnly,
+                |state, item_count| {
+                    state.move_active(index, item_count);
+                    None
+                },
+            );
         }
         self.update_virtual_multi_selection(id, |state, item_count| {
             state.select(
@@ -166,7 +235,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         if repeat && primary_selection_modifier(modifiers) && !modifiers.shift_key() {
             return true;
         }
-        let active = self.virtual_multi_active_or_first(id, item_count);
+        let Some(active) = self.virtual_multi_activation_target(id, item_count) else {
+            return true;
+        };
         self.update_virtual_multi_selection(id, |state, count| {
             state.select(
                 active,
@@ -177,13 +248,29 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         })
     }
 
-    fn virtual_multi_active_or_first(&self, id: u64, item_count: usize) -> usize {
-        self.engine
+    fn virtual_multi_activation_target(&mut self, id: u64, item_count: usize) -> Option<usize> {
+        let active = self
+            .engine
             .virtual_multi_selection_states
             .get(&id)
             .and_then(VirtualMultiSelectionState::active)
-            .filter(|index| *index < item_count)
-            .unwrap_or(0)
+            .filter(|index| *index < item_count);
+        if let Some(active) = active {
+            return (!self.virtual_multi_item_disabled(id, active)).then_some(active);
+        }
+        if self
+            .engine
+            .runtime_caches
+            .virtual_multi_selections
+            .get(&id)
+            .is_some_and(|runtime| runtime.geometry.is_some())
+        {
+            let widget = A::view(&mut self.engine.app_state);
+            return (0..item_count).find(|&index| {
+                !widget.interactive_item_disabled(id, index, &self.engine.widget_states)
+            });
+        }
+        (item_count > 0).then_some(0)
     }
 
     fn select_all_virtual_multi_items(&mut self, id: u64) -> bool {
@@ -191,6 +278,32 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn update_virtual_multi_selection<F>(&mut self, id: u64, update: F) -> bool
+    where
+        F: FnOnce(&mut VirtualMultiSelectionState, usize) -> Option<Vec<usize>>,
+    {
+        self.update_virtual_multi_selection_action(id, SelectionUpdate::Gesture, update)
+    }
+
+    fn virtual_multi_item_disabled(&mut self, id: u64, index: usize) -> bool {
+        if self
+            .engine
+            .runtime_caches
+            .virtual_multi_selections
+            .get(&id)
+            .is_none_or(|runtime| runtime.geometry.is_none())
+        {
+            return false;
+        }
+        let widget = A::view(&mut self.engine.app_state);
+        widget.interactive_item_disabled(id, index, &self.engine.widget_states)
+    }
+
+    fn update_virtual_multi_selection_action<F>(
+        &mut self,
+        id: u64,
+        action: SelectionUpdate,
+        update: F,
+    ) -> bool
     where
         F: FnOnce(&mut VirtualMultiSelectionState, usize) -> Option<Vec<usize>>,
     {
@@ -203,30 +316,41 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         else {
             return false;
         };
-        let Some((selection, active)) =
-            self.apply_virtual_multi_state(id, runtime.item_count, update)
+        let Some((selection, active, changed)) =
+            self.apply_virtual_multi_state(id, &runtime, action, update)
         else {
             return false;
         };
         self.sync_virtual_multi_active(id, runtime.layout, active);
-        self.scroll_to_virtual_multi_active(id, &runtime, active);
+        let scrolled = self.scroll_to_virtual_multi_active(id, &runtime, active);
         self.dispatch_virtual_multi_selection(&runtime, selection);
-        self.engine.layout_dirty = true;
+        self.engine.layout_dirty |= changed || scrolled;
         true
     }
 
     fn apply_virtual_multi_state<F>(
         &mut self,
         id: u64,
-        item_count: usize,
+        runtime: &VirtualMultiSelectionRuntime<A::Message>,
+        action: SelectionUpdate,
         update: F,
-    ) -> Option<(Option<Vec<usize>>, Option<usize>)>
+    ) -> Option<(Option<Vec<usize>>, Option<usize>, bool)>
     where
         F: FnOnce(&mut VirtualMultiSelectionState, usize) -> Option<Vec<usize>>,
     {
         let state = self.engine.virtual_multi_selection_states.get_mut(&id)?;
-        let selection = update(state, item_count);
-        Some((selection, state.active()))
+        let previous_active = state.active();
+        let before = (runtime.geometry.is_some() && action != SelectionUpdate::ActiveOnly)
+            .then(|| state.selected_indices());
+        let mut selection = update(state, runtime.item_count);
+        if let Some(before) = before {
+            let widget = A::view(&mut self.engine.app_state);
+            selection = state.retain_eligible_selection(&before, |index| {
+                !widget.interactive_item_disabled(id, index, &self.engine.widget_states)
+            });
+        }
+        let changed = selection.is_some() || state.active() != previous_active;
+        Some((selection, state.active(), changed))
     }
 
     fn sync_virtual_multi_active(
@@ -264,9 +388,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         id: u64,
         runtime: &VirtualMultiSelectionRuntime<A::Message>,
         active: Option<usize>,
-    ) {
+    ) -> bool {
         let Some(index) = active else {
-            return;
+            return false;
         };
         match runtime.layout {
             VirtualMultiSelectionLayout::List => {
@@ -276,7 +400,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                     .get_mut(&id)
                     .and_then(WidgetState::as_vlist_mut)
                 {
+                    let before = state.scroll_y;
                     state.scroll_to_index(index, runtime.item_height, runtime.item_count);
+                    return state.scroll_y != before;
                 }
             }
             VirtualMultiSelectionLayout::Grid { columns } => {
@@ -286,10 +412,22 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                     .get_mut(&id)
                     .and_then(WidgetState::as_vgrid_mut)
                 {
-                    state.scroll_to_index(index, runtime.item_height, runtime.item_count, columns);
+                    let before = state.scroll_y;
+                    if let Some(geometry) = &runtime.geometry {
+                        geometry.reveal(state, index);
+                    } else {
+                        state.scroll_to_index(
+                            index,
+                            runtime.item_height,
+                            runtime.item_count,
+                            columns,
+                        );
+                    }
+                    return state.scroll_y != before;
                 }
             }
         }
+        false
     }
 
     fn dispatch_virtual_multi_selection(
@@ -341,6 +479,22 @@ fn is_select_all_key(key: &Key) -> bool {
     matches!(key, Key::Character(value) if value.to_lowercase() == "a")
 }
 
+fn is_virtual_grid_navigation_key(key: &Key) -> bool {
+    matches!(
+        key,
+        Key::Named(
+            NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::ArrowUp
+                | NamedKey::ArrowDown
+                | NamedKey::Home
+                | NamedKey::End
+                | NamedKey::PageUp
+                | NamedKey::PageDown
+        )
+    )
+}
+
 fn scroll_virtual_multi_state<Msg>(
     state: &mut WidgetState,
     runtime: &VirtualMultiSelectionRuntime<Msg>,
@@ -352,7 +506,11 @@ fn scroll_virtual_multi_state<Msg>(
             true
         }),
         VirtualMultiSelectionLayout::Grid { columns } => state.as_vgrid_mut().is_some_and(|grid| {
-            grid.scroll_by(delta_y, runtime.item_height, runtime.item_count, columns);
+            if let Some(geometry) = &runtime.geometry {
+                geometry.scroll_by(grid, delta_y);
+            } else {
+                grid.scroll_by(delta_y, runtime.item_height, runtime.item_count, columns);
+            }
             true
         }),
     }
@@ -376,12 +534,14 @@ mod tests {
             item_count: 20,
             item_height: 20.0,
             layout: VirtualMultiSelectionLayout::List,
+            geometry: None,
         };
         let grid_runtime = VirtualMultiSelectionRuntime {
             on_change: crate::ChangeCallback::new(|_| ()),
             item_count: 20,
             item_height: 20.0,
             layout: VirtualMultiSelectionLayout::Grid { columns: 2 },
+            geometry: None,
         };
         let mut list = WidgetState::VList(crate::engine::widget_state::VirtualListState {
             viewport_h: 100.0,

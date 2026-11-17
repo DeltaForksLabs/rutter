@@ -108,7 +108,23 @@ The framework is still evolving, but it already includes a broad set of widgets,
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.49.0.** Captured callbacks now also cover native Checkbox, Switch, Radio,
+**Current version: 0.50.0.** Keyed interactive grids support labeled sections
+through `GridSection`, `GridSections` and `KeyedVirtualItems::with_grid_sections`,
+plus controlled multiselection through `with_selection` and captured
+`with_selection_with`. Section-aware painting, hits, navigation, scrolling and
+accessibility share the same geometry. The `vgrid` demo keeps its original grid
+and adds an independent multiselect file explorer.
+
+Shared runtime fixes reuse text resources for keyed collection accessibility,
+hits and popup discovery, avoid unnecessary hover/menu geometry work on clean
+publications, and cancel pending mouse-selection/scroll captures on focus loss
+or pointer departure. These changes add no `Widget` variants, dependencies or
+stored-data migration and preserve default single selection. Controlled
+selection remains source-index based; applications remap it after reorder or
+filtering. See [feature 66.1 measurements and validation](docs/FEATURE66_1_PERFORMANCE.md)
+for the measured scope and remaining native/frame-cost limitations.
+
+**Version 0.49.0** extended captured callbacks to native Checkbox, Switch, Radio,
 TabBar, SearchBar and ComboBox. Use `checkbox_with`, `switch_with`, `radio_with`,
 `tab_bar_with`, `search_bar_with`, `search_bar_with_suggestions_with` and
 `combo_box_with`. `SearchSuggestionsWith` and `combo_box::ComboBoxWith` own
@@ -1426,6 +1442,98 @@ let list = Widget::interactive_virtual_list_content(40.0, items, Msg::SelectRow,
 ```
 
 Interactive descendants win a pointer hit inside their bounds. A press on unused row or cell space still calls the collection `on_select`. Tab reaches the collection and then currently visible descendants without trapping traversal; standard Tab movement leaves the collection after the final visible descendant. Accessibility exposes those descendants with their scoped stable IDs and routes Click, Focus, Increment, and Decrement through the same runner cache used by pointer and keyboard input.
+
+#### Grid section headers
+
+```rust
+use rutter::{GridSection, GridSections, KeyedVirtualItems, VirtualItemKey, Widget};
+use taffy::prelude::{Size, Style};
+
+let keys: Vec<_> = (1..=8).map(|n| VirtualItemKey::new(n).unwrap()).collect();
+let sections = [
+    GridSection { key: keys[0], first_index: 0, label: "Folders" },
+    GridSection { key: keys[1], first_index: 3, label: "Files" },
+];
+let build = |index| Some(Widget::Text {
+    content: format!("Entry {index}"), size: 14.0, color: None, style: Style::default(),
+});
+let metadata = GridSections::try_new(&sections, keys.len(), Default::default()).unwrap();
+let items = KeyedVirtualItems::try_new(&keys, &build).unwrap()
+    .with_grid_sections(metadata).unwrap();
+let grid = Widget::interactive_virtual_grid_content(3, 72.0, items, |index| index,
+    Style { size: Size::from_lengths(320.0, 180.0), ..Style::default() }).with_id(70);
+```
+
+Keyed interactive grids support optional labeled sections through
+`KeyedVirtualItems::with_grid_sections`. Each nonempty section starts a new row,
+even when the preceding section's final row is incomplete. Headers occupy real
+scrolling space across the grid's content width, excluding the scrollbar.
+
+The same metadata works with `interactive_virtual_grid_content_with` for owned,
+capturing callbacks. Section keys are unique nonzero `VirtualItemKey`s in a
+separate header-ID namespace; they may equal item keys. Boundaries must start at
+zero, strictly increase, and remain below the source length. Omit groups with no
+items when filtering and rebuild the metadata for the new length. An empty
+section slice gives the exact flat layout. Item/descendant IDs do not depend on
+section membership; callbacks and context-menu metadata retain source indices.
+
+`GridSectionMetrics::default()` uses a 32px header, 8px header/content gap and
+24px between sections. Heights must be finite and at least 24px; gaps must be
+finite and nonnegative. With nonempty sections, `item_height` is clamped to a
+minimum **20px row pitch** (12px usable body plus the native 8px grid gutter);
+smaller requested heights therefore also use 20px for scrolling and hit testing.
+Empty section metadata preserves the flat grid's original row pitch.
+Labels ellipsize to one line and expose their full text as AccessKit level-2
+headings. Accessible heading bounds follow the visible portion inside the grid,
+window and containing scroll/virtual-item viewports; fully clipped headings are
+omitted. Headers and gutters never select files.
+Up/Down traverse section rows at the current column (clamped for ragged rows),
+Page Up/Down includes header distances, and Home/End reveals the first/last file.
+Scroll offsets and stale selection are clamped after filtering or reflow.
+
+Keyed grids keep single selection by default. Opt into controlled multiselection
+on the item source, including when section metadata is empty or omitted:
+
+```rust
+let items = KeyedVirtualItems::try_new(&keys, &build).unwrap()
+    .with_grid_sections(metadata).unwrap()
+    .with_selection(VirtualSelection::multiple(&state.selected_files, Msg::FilesSelected));
+```
+
+Import `VirtualSelection` from `rutter`. The policy replaces the widget's
+`on_select` callback, so each selection change dispatches only once. The selected
+indices are source indices, not keys: remap them in application state when
+reordering or filtering. Shift-click/keyboard selection follows source order;
+pointer dragging follows visual rows/columns across ragged section boundaries,
+skipping headers, gaps and nonexistent cells. Ctrl/Command adds/toggles,
+Ctrl/Command+Arrow moves only the active cell, Space selects it,
+Ctrl/Command+Space toggles it, and Ctrl/Command+A selects every item.
+Up/Down, Page Up/Down, Home/End and reveal use the same section geometry as paint
+and hit testing. Embedded controls retain their own pointer and keyboard actions;
+click the surrounding cell body to select the item. Accessible multiselect grids
+expose selected visible cells and the visible active descendant separately from
+nonselectable section headings. New cell bounds and their in-card descendants
+follow live ancestor scroll offsets and clips without requiring layout to be
+recomputed. Fully clipped cells are omitted; floating popup content retains its
+window-space geometry. Disabled cell wrappers match their descendants and are
+not exposed as the active descendant.
+
+For captured multiple-selection callbacks,
+`with_selection_with(&state.selected_files, &state.on_files_changed)` borrows the
+controlled slice and a stored `ChangeCallback<Vec<usize>, Msg>` independently,
+so a widget returned from `AppLogic::view` does not borrow a local policy.
+Runtime callbacks retain its owned captures, while `KeyedVirtualItems` remains
+`Copy`. Captured single selection uses the existing grid `_with` constructor.
+Top-level `Widget::Disabled` items are skipped by navigation and excluded from
+selection gestures, including ranges, rectangles and Select All. Configured
+disabled selections remain visible until a selection gesture emits a corrected
+set; reconciliation and active-only movement do not silently rewrite them.
+Eligibility checks inspect only navigation/proposed-selection candidates, with
+a complete source traversal permitted for Select All. Lists and carousels
+ignore these grid-only selection and section descriptors.
+Headers are non-sticky, non-collapsible and have
+no custom interaction. Run `cargo run -- vgrid` to see the file-explorer example
+(ID 71) alongside the original multiselection grid (ID 70).
 
 `VirtualSelection` configures either single selection or controlled multiselection for virtual collections through `virtual_list_with_selection`, `virtual_list_content_with_selection`, `virtual_grid_with_selection`, and `virtual_grid_content_with_selection`. Use `VirtualSelection::multiple(&state.selected, Msg::SelectionChanged)` for file-manager-style selection: a plain click replaces the set, Shift selects a range, and Ctrl (or Command on macOS) toggles an item. Dragging selects a contiguous list range or a rectangular grid region; Ctrl/Command-drag adds that region to the selection. The multiselection callback receives a sorted, unique `Vec<usize>`; store it in application state and supply it again on the next view. Arrow keys replace or extend the selection with Shift, Ctrl/Command+Arrow moves the active item without changing selection, Ctrl/Command+Space toggles the active item, and Ctrl/Command+A selects all items.
 

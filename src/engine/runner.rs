@@ -43,13 +43,13 @@ use crate::render::dropdown_menu_overlay::{
 };
 use crate::render::hit_test::{
     HitResult, PopoverOverlayHit, ScrollbarAxis, find_context_menu_target_with_metadata,
-    find_scroll_focus, find_scrollbar_drag_hit, hit_test,
-    hit_test_context_menu_overlay_with_direction, hit_test_popover_overlay,
+    find_scroll_focus, find_scrollbar_drag_hit, hit_test_context_menu_overlay_with_direction,
 };
+#[cfg(test)]
+use crate::render::hit_test::{hit_test, hit_test_popover_overlay};
 use crate::render::search_overlay::{
     SearchOverlayHit, SearchOverlayHitInput, hit_test_search_overlay,
 };
-use crate::render::select_overlay::collector::collect_open_search_overlays;
 use crate::render::select_overlay::collector::{
     collect_open_dropdown_overlays, collect_open_select_overlays,
 };
@@ -77,10 +77,21 @@ mod dropdown_pointer;
 mod dynamic_island_demo_tests;
 #[cfg(test)]
 mod input_navigation_tests;
+#[cfg(test)]
+#[path = "../../examples/widgets/layout.rs"]
+#[expect(
+    dead_code,
+    reason = "Runner regressions reuse page composition, not every layout helper"
+)]
+mod layout;
 #[cfg(all(test, target_os = "linux"))]
 mod native_integration;
 mod native_menu;
 mod pointer_region;
+#[cfg(test)]
+#[path = "../../examples/widgets/theme_selector.rs"]
+mod theme_selector;
+
 mod popup_coordination;
 mod scroll_navigation;
 #[cfg(test)]
@@ -89,6 +100,8 @@ mod search;
 mod secondary_pointer;
 mod shortcut;
 mod table;
+#[cfg(test)]
+mod vgrid_demo_tests;
 #[cfg(test)]
 mod virtual_search_tests;
 mod virtual_selection;
@@ -512,6 +525,7 @@ struct ScrollDrag {
     start_offset: f32,
     viewport_extent: f32,
     content_extent: f32,
+    grid_thumb_extent: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -792,12 +806,18 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                         pointer_delta
                     };
                     let scrollable = (drag.content_extent - drag.viewport_extent).max(1.0);
-                    let track = drag.viewport_extent
-                        - (drag.viewport_extent / drag.content_extent * drag.viewport_extent)
-                            .max(20.0);
+                    let thumb = drag.grid_thumb_extent.unwrap_or_else(|| {
+                        (drag.viewport_extent / drag.content_extent * drag.viewport_extent)
+                            .max(20.0)
+                    });
+                    let track = drag.viewport_extent - thumb;
                     let ratio = scrollable / track.max(1.0);
-                    let new_offset =
-                        (drag.start_offset + signed_delta * ratio).clamp(0.0, scrollable);
+                    let new_offset = if drag.grid_thumb_extent.is_some() && track <= f32::EPSILON {
+                        // A thumb filling a short viewport has no draggable travel.
+                        drag.start_offset
+                    } else {
+                        (drag.start_offset + signed_delta * ratio).clamp(0.0, scrollable)
+                    };
                     if let Some(ws) = self.engine.widget_states.get_mut(&id) {
                         apply_scrollbar_drag_offset(ws, new_offset, drag.axis);
                     }
@@ -1006,13 +1026,16 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                             None
                         };
                     let popover_overlay_hit = if button == MouseButton::Left {
-                        hit_test_popover_overlay(
+                        crate::render::hit_test::hit_test_popover_overlay_with_resources(
                             &wt,
                             &self.engine.taffy,
                             self.engine.last_root_node,
                             cursor,
                             viewport_size,
                             &self.engine.widget_states,
+                            &crate::render::RichTextResources::new(Some(
+                                self.engine.image_cache.rich_text_renderer(),
+                            )),
                         )
                         .or_else(|| {
                             self.engine
@@ -1048,6 +1071,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                     };
                     let search_overlay_hit = if button == MouseButton::Left {
                         hit_test_search_overlay(SearchOverlayHitInput {
+                            renderer: Some(self.engine.image_cache.rich_text_renderer()),
                             widget: &wt,
                             taffy: &self.engine.taffy,
                             root: self.engine.last_root_node,
@@ -1069,7 +1093,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                             viewport_size,
                         )
                         .is_empty();
-                        let search_popup_open = !collect_open_search_overlays(
+                        let search_popup_open = !crate::render::select_overlay::collector::collect_open_search_overlays_with_resources(
                             &wt,
                             &self.engine.taffy,
                             self.engine.last_root_node,
@@ -1077,6 +1101,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                             &self.engine.input_states,
                             self.engine.focused_widget_id,
                             viewport_size,
+                            &crate::render::RichTextResources::new(Some(self.engine.image_cache.rich_text_renderer())),
                         )
                         .is_empty();
                         // A suggestions popup is as much an interactive
@@ -1127,13 +1152,16 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                         Point::new(0.0, 0.0),
                         &self.engine.widget_states,
                     );
-                    let hit = hit_test(
+                    let hit = crate::render::hit_test::hit_test_with_resources(
                         &wt,
                         &self.engine.taffy,
                         self.engine.last_root_node,
                         cursor,
                         Point::new(0.0, 0.0),
                         &self.engine.widget_states,
+                        &crate::render::RichTextResources::new(Some(
+                            self.engine.image_cache.rich_text_renderer(),
+                        )),
                     );
                     (
                         context_menu_overlay_hit,
@@ -1575,6 +1603,8 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.mouse_down = false;
                 self.pending_selected_text_drag = None;
                 self.counter_hold_repeat = None;
+                self.end_virtual_multi_pointer_capture();
+                self.scroll_drag = None;
                 let had_slider_capture = self.engine.drag_slider_id.is_some();
                 self.engine.cancel_slider_drag();
                 let had_capture = self.pointer_region_capture.is_some() || had_slider_capture;
@@ -1588,6 +1618,8 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.mouse_down = false;
                 self.pending_selected_text_drag = None;
                 self.counter_hold_repeat = None;
+                self.end_virtual_multi_pointer_capture();
+                self.scroll_drag = None;
                 let had_slider_capture = self.engine.drag_slider_id.is_some();
                 self.engine.cancel_slider_drag();
                 let had_capture = self.pointer_region_capture.is_some() || had_slider_capture;
@@ -2100,15 +2132,55 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         &mut self,
         id: u64,
     ) -> Result<Option<usize>, RutterRunError> {
+        if self.engine.any_context_menu_open() || self.any_dropdown_menu_open() {
+            return Ok(None);
+        }
         let widget = A::view(&mut self.engine.app_state);
         validate_runtime_reconstruction(self.engine.widget_id_snapshot.as_ref(), &widget)?;
-        let hit = hit_test(
+        let size = self.engine.window.as_ref().unwrap().surface_size();
+        let viewport = (
+            size.width as f32 / self.engine.scale_factor,
+            size.height as f32 / self.engine.scale_factor,
+        );
+        if collect_open_select_overlays(
+            &widget,
+            &self.engine.taffy,
+            self.engine.last_root_node,
+            &self.engine.widget_states,
+            viewport,
+        )
+        .into_iter()
+        .any(|overlay| {
+            crate::render::select_overlay::select_popup_surface_contains(
+                overlay,
+                self.engine.last_mouse_pos,
+                viewport,
+            )
+        }) || hit_test_search_overlay(SearchOverlayHitInput {
+            renderer: Some(self.engine.image_cache.rich_text_renderer()),
+            widget: &widget,
+            taffy: &self.engine.taffy,
+            root: self.engine.last_root_node,
+            widget_states: &self.engine.widget_states,
+            input_states: &self.engine.input_states,
+            focused_id: self.engine.focused_widget_id,
+            mouse: self.engine.last_mouse_pos,
+            viewport,
+        })
+        .is_some()
+        {
+            return Ok(None);
+        }
+        let hit = crate::render::hit_test::hit_test_virtual_selection(
             &widget,
             &self.engine.taffy,
             self.engine.last_root_node,
             self.engine.last_mouse_pos,
-            Point::new(0.0, 0.0),
             &self.engine.widget_states,
+            id,
+            &crate::render::RichTextResources::new(Some(
+                self.engine.image_cache.rich_text_renderer(),
+            )),
         );
         Ok(virtual_multi_pointer_index(id, hit))
     }
@@ -2134,6 +2206,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         );
         // Suggestions are drawn above Select popups, so they win the target.
         let search_popup = hit_test_search_overlay(SearchOverlayHitInput {
+            renderer: Some(self.engine.image_cache.rich_text_renderer()),
             widget: &widget,
             taffy: &self.engine.taffy,
             root: self.engine.last_root_node,
@@ -2247,7 +2320,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             return true;
         }
         if let (Some(grid), Some(vgrid)) = (grid, state.as_vgrid_mut()) {
-            vgrid.scroll_by(delta_y, grid.item_height, grid.item_count, grid.columns);
+            grid.geometry.scroll_by(vgrid, delta_y);
             return true;
         }
         false
@@ -2355,6 +2428,28 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             start_offset: hit.start_offset,
             viewport_extent: hit.viewport_extent,
             content_extent: hit.content_extent,
+            grid_thumb_extent: self
+                .engine
+                .runtime_caches
+                .vgrids
+                .get(&hit.id)
+                .filter(|grid| grid.keyed)
+                .and_then(|grid| {
+                    grid.geometry
+                        .scrollbar(hit.start_offset, hit.viewport_extent)
+                        .map(|(_, _, height)| height)
+                })
+                .or_else(|| {
+                    self.engine
+                        .runtime_caches
+                        .virtual_multi_selections
+                        .get(&hit.id)
+                        .and_then(|grid| grid.geometry.as_ref())
+                        .and_then(|geometry| {
+                            geometry.scrollbar(hit.start_offset, hit.viewport_extent)
+                        })
+                        .map(|(_, _, height)| height)
+                }),
         });
         self.engine.active_scroll_id = Some(hit.id);
         self.redraw();
@@ -2710,6 +2805,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             }
         }
 
+        if self.handle_section_grid_key(fid, key) {
+            return true;
+        }
         if let Some(vgrid) = self.engine.runtime_caches.vgrids.get(&fid).cloned() {
             let current = self
                 .engine
@@ -2788,6 +2886,63 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         false
     }
 
+    fn handle_section_grid_key(&mut self, id: u64, key: &Key) -> bool {
+        let Some(runtime) = self.engine.runtime_caches.vgrids.get(&id).cloned() else {
+            return false;
+        };
+        if !runtime.geometry.is_sectioned() {
+            return false;
+        }
+        let Some(state) = self
+            .engine
+            .widget_states
+            .get(&id)
+            .and_then(WidgetState::as_vgrid)
+        else {
+            return false;
+        };
+        let current = state
+            .selected_item
+            .unwrap_or(0)
+            .min(runtime.item_count.saturating_sub(1));
+        let next = match key {
+            Key::Named(NamedKey::ArrowLeft) => current.saturating_sub(1),
+            Key::Named(NamedKey::ArrowRight) => {
+                (current + 1).min(runtime.item_count.saturating_sub(1))
+            }
+            Key::Named(NamedKey::ArrowUp) => runtime.geometry.vertical(current, false),
+            Key::Named(NamedKey::ArrowDown) => runtime.geometry.vertical(current, true),
+            Key::Named(NamedKey::PageUp) => runtime.geometry.page(current, false, state.viewport_h),
+            Key::Named(NamedKey::PageDown) => {
+                runtime.geometry.page(current, true, state.viewport_h)
+            }
+            Key::Named(NamedKey::Home) => 0,
+            Key::Named(NamedKey::End) => runtime.item_count.saturating_sub(1),
+            _ if is_activation_key(key) => current,
+            _ => return false,
+        };
+        if self.disabled_virtual_item(id, next) {
+            return true;
+        }
+        if let Some(state) = self
+            .engine
+            .widget_states
+            .get_mut(&id)
+            .and_then(WidgetState::as_vgrid_mut)
+        {
+            state.selected_item = Some(next);
+            runtime.geometry.reveal(state, next);
+        }
+        A::update(
+            &mut self.engine.app_state,
+            runtime.on_select.call(next),
+            &mut self.engine.clipboard,
+        );
+        self.engine.layout_dirty = true;
+        self.redraw();
+        true
+    }
+
     fn handle_carousel_key(&mut self, id: u64, key: &Key) -> bool {
         let Some(runtime) = self.engine.runtime_caches.carousels.get(&id).cloned() else {
             return false;
@@ -2851,6 +3006,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         if self.engine.focused_widget_id.is_none()
             && let Some(sid) = self.engine.active_scroll_id
         {
+            if self.handle_section_grid_key(sid, key) {
+                return;
+            }
             if self.handle_carousel_key(sid, key) {
                 return;
             }

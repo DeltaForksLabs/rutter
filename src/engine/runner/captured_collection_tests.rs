@@ -28,6 +28,10 @@ impl Capture {
 }
 
 struct CollectionModel {
+    sections: Vec<crate::GridSection<'static>>,
+    attach_grid_sections: bool,
+    grid_columns: usize,
+    grid_height: f32,
     family: usize,
     multiple: bool,
     epoch: u64,
@@ -70,6 +74,10 @@ impl AppLogic for CollectionApp {
 
     fn new(_: &mut FontSystem) -> CollectionModel {
         CollectionModel {
+            sections: vec![],
+            attach_grid_sections: true,
+            grid_columns: 3,
+            grid_height: 120.0,
             family: 0,
             multiple: false,
             epoch: 0,
@@ -92,7 +100,7 @@ impl AppLogic for CollectionApp {
             epoch: model.epoch,
             owner: model.owner.clone(),
         };
-        let style = control_style(WIDTH, 120.0);
+        let style = control_style(WIDTH, model.grid_height);
         let policy = if model.multiple {
             VirtualSelectionWith::multiple(&model.selected, move |v| capture.message(v))
         } else {
@@ -119,12 +127,28 @@ impl AppLogic for CollectionApp {
                     } else {
                         &keyed_item::<7>
                     };
-                let items = KeyedVirtualItems::try_new(&model.keys, builder).unwrap();
+                let mut items = KeyedVirtualItems::try_new(&model.keys, builder).unwrap();
+                if model.attach_grid_sections {
+                    items = items
+                        .with_grid_sections(
+                            crate::GridSections::try_new(
+                                &model.sections,
+                                model.keys.len(),
+                                Default::default(),
+                            )
+                            .unwrap(),
+                        )
+                        .unwrap();
+                }
                 match family {
                     4 => Widget::interactive_virtual_list_content_with(40.0, items, single, style),
-                    5 => {
-                        Widget::interactive_virtual_grid_content_with(3, 40.0, items, single, style)
-                    }
+                    5 => Widget::interactive_virtual_grid_content_with(
+                        model.grid_columns,
+                        40.0,
+                        items,
+                        single,
+                        style,
+                    ),
                     6 => Widget::carousel_view_with(
                         30,
                         content,
@@ -222,6 +246,313 @@ fn last(runner: &RutterRunner<CollectionApp>, epoch: u64, indices: &[usize]) {
         "family {}",
         runner.engine.app_state.family
     );
+}
+
+// Read the actual raster rather than deriving the hit coordinate from geometry.
+// The scrollbar occupies the reserved strip, clear of the child widgets.
+fn painted_grid_thumb(
+    r: &mut RutterRunner<CollectionApp>,
+    fonts: &mut FontSystem,
+    theme: &crate::Theme,
+    scale: f32,
+) -> (f32, f32) {
+    use crate::render::{draw_widgets, text::TextBufferCache};
+    use cosmic_text::SwashCache;
+    use skia_safe::{Color, surfaces};
+    let height = r.engine.app_state.grid_height;
+    let view = CollectionApp::view(&mut r.engine.app_state);
+    let mut surface =
+        surfaces::raster_n32_premul(((WIDTH * scale) as i32, ((height + 24.0) * scale) as i32))
+            .unwrap();
+    surface.canvas().clear(Color::TRANSPARENT);
+    surface.canvas().scale((scale, scale));
+    draw_widgets(
+        surface.canvas(),
+        &r.engine.taffy,
+        r.engine.last_root_node,
+        &view,
+        fonts,
+        &mut SwashCache::new(),
+        Point::new(-1.0, -1.0),
+        None,
+        &r.engine.input_states,
+        &r.engine.widget_states,
+        &mut HashMap::new(),
+        &mut TextBufferCache::default(),
+        true,
+        theme,
+        scale,
+    );
+    let pixels = surface.peek_pixels().unwrap();
+    let x = ((WIDTH - 6.0) * scale) as i32;
+    // Halfway scroll centers both the legacy and correct thumb. Sample its
+    // solid color, then find its painted edges without relying on font pixels.
+    let center = pixels.get_color((x, (height * 0.5 * scale) as i32));
+    let rows: Vec<_> = (0..pixels.height())
+        .filter(|&y| {
+            let color = pixels.get_color((x, y));
+            [
+                color.r().abs_diff(center.r()),
+                color.g().abs_diff(center.g()),
+                color.b().abs_diff(center.b()),
+                color.a().abs_diff(center.a()),
+            ]
+            .into_iter()
+            .all(|difference| difference <= 8)
+        })
+        .collect();
+    assert!(!rows.is_empty());
+    (
+        rows[0] as f32 / scale,
+        (rows.last().unwrap() + 1) as f32 / scale,
+    )
+}
+
+#[test]
+fn grid_sections_keyed_scrollbar_raster_hit_and_drag_share_clamped_thumb_bounds() {
+    let mut fonts = FontSystem::new();
+    for metadata in 0..3 {
+        // None, empty metadata, nonempty metadata.
+        for height in [120.0, 12.0] {
+            let mut r = runner(5, false);
+            r.engine.app_state.attach_grid_sections = metadata != 0;
+            r.engine.app_state.grid_columns = 1;
+            r.engine.app_state.grid_height = height;
+            if metadata == 2 {
+                r.engine.app_state.sections = vec![crate::GridSection {
+                    key: VirtualItemKey::new(1).unwrap(),
+                    first_index: 0,
+                    label: "Files",
+                }];
+            }
+            publish(&mut r);
+            let content_height = 1200.0 + if metadata == 2 { 40.0 } else { 0.0 };
+            let start = (content_height - height) / 2.0;
+            r.engine
+                .widget_states
+                .get_mut(&COLLECTION)
+                .unwrap()
+                .as_vgrid_mut()
+                .unwrap()
+                .scroll_y = start;
+            let expected_height = height.min(20.0);
+            let expected_top = (height - expected_height) / 2.0;
+            for theme in [crate::Theme::light(), crate::Theme::dark()] {
+                for scale in [1.0, 1.5, 2.0] {
+                    let (top, bottom) = painted_grid_thumb(&mut r, &mut fonts, &theme, scale);
+                    assert!(
+                        (top - expected_top).abs() <= 1.0,
+                        "metadata={metadata}, height={height}, scale={scale}: {top}"
+                    );
+                    assert!(
+                        (bottom - expected_top - expected_height).abs() <= 1.0,
+                        "metadata={metadata}, height={height}, scale={scale}: {bottom}"
+                    );
+                    let view = CollectionApp::view(&mut r.engine.app_state);
+                    for y in [top + 1.0, bottom - 1.0] {
+                        let hit = crate::render::hit_test::find_scrollbar_drag_hit(
+                            &view,
+                            &r.engine.taffy,
+                            r.engine.last_root_node,
+                            Point::new(WIDTH - 6.0, y),
+                            Point::default(),
+                            &r.engine.widget_states,
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            hit.start_offset, start,
+                            "pressing the painted thumb must not jump"
+                        );
+                    }
+                }
+            }
+            let (top, bottom) = painted_grid_thumb(&mut r, &mut fonts, &crate::Theme::light(), 1.0);
+            let press_y = (top + bottom) / 2.0;
+            pointer(&mut r, 294.0, press_y as f64, ElementState::Pressed);
+            assert!(r.scroll_drag.is_some());
+            assert_eq!(
+                r.engine.widget_states[&COLLECTION]
+                    .as_vgrid()
+                    .unwrap()
+                    .scroll_y,
+                start
+            );
+            event(
+                &mut r,
+                WindowEvent::PointerMoved {
+                    device_id: None,
+                    primary: true,
+                    position: PhysicalPosition::new(294.0, (press_y + 10.0) as f64),
+                    source: PointerSource::Mouse,
+                },
+            );
+            let expected = if height > 20.0 {
+                start + 10.0 * (content_height - height) / (height - 20.0)
+            } else {
+                start
+            };
+            assert!(
+                (r.engine.widget_states[&COLLECTION]
+                    .as_vgrid()
+                    .unwrap()
+                    .scroll_y
+                    - expected)
+                    .abs()
+                    < 0.01
+            );
+            pointer(
+                &mut r,
+                294.0,
+                (press_y + 10.0) as f64,
+                ElementState::Released,
+            );
+            assert!(r.scroll_drag.is_none());
+        }
+    }
+}
+
+#[test]
+fn grid_sections_runner_navigates_scrolls_reflows_and_refreshes_keyed_callbacks() {
+    let mut r = runner(5, false);
+    r.engine.app_state.sections = vec![
+        crate::GridSection {
+            key: VirtualItemKey::new(1).unwrap(),
+            first_index: 0,
+            label: "Folders",
+        },
+        crate::GridSection {
+            key: VirtualItemKey::new(2).unwrap(),
+            first_index: 5,
+            label: "Files",
+        },
+    ];
+    publish(&mut r);
+    r.update_cursor_position(PhysicalPosition::new(20.0, 16.0));
+    for (delta, expected) in [(-1.0, 40.0), (1.0, 0.0)] {
+        event(
+            &mut r,
+            WindowEvent::MouseWheel {
+                device_id: None,
+                delta: winit::event::MouseScrollDelta::LineDelta(0.0, delta),
+                phase: winit::event::TouchPhase::Moved,
+            },
+        );
+        assert_eq!(
+            r.engine.widget_states[&COLLECTION]
+                .as_vgrid()
+                .unwrap()
+                .scroll_y,
+            expected
+        );
+    }
+    click(&mut r, 150.0, 16.0); // Header, never a file or a child checkbox.
+    assert!(r.engine.app_state.messages.is_empty());
+    click(&mut r, 150.0, 110.0); // Second column of the ragged last folder row.
+    last(&r, 0, &[4]);
+    r.engine.app_state.epoch = 7;
+    key(&mut r, Key::Named(NamedKey::ArrowDown));
+    last(&r, 7, &[6]); // New section starts its own row: not 4 + 3.
+    assert_eq!(
+        r.engine.widget_states[&COLLECTION]
+            .as_vgrid()
+            .unwrap()
+            .scroll_y,
+        104.0
+    );
+    r.focus_widget(None);
+    r.engine.active_scroll_id = Some(COLLECTION);
+    key(&mut r, Key::Named(NamedKey::ArrowUp));
+    last(&r, 7, &[4]);
+    key(&mut r, Key::Named(NamedKey::End));
+    last(&r, 7, &[29]);
+    let geometry = r.engine.runtime_caches.vgrids[&COLLECTION].geometry.clone();
+    assert_eq!(
+        r.engine.widget_states[&COLLECTION]
+            .as_vgrid()
+            .unwrap()
+            .scroll_y,
+        geometry.max_scroll(120.0)
+    );
+    assert!(r.scroll_vertical_target(COLLECTION, -12.5));
+    assert_eq!(
+        r.engine.widget_states[&COLLECTION]
+            .as_vgrid()
+            .unwrap()
+            .scroll_y,
+        geometry.max_scroll(120.0) - 12.5
+    );
+
+    // A stable key retains its child ID across regrouping; current closures are rebuilt.
+    r.engine
+        .widget_states
+        .get_mut(&COLLECTION)
+        .unwrap()
+        .as_vgrid_mut()
+        .unwrap()
+        .scroll_y = 0.0;
+    publish(&mut r);
+    let (_, thumb_y, thumb_h) = geometry.scrollbar(0.0, 120.0).unwrap();
+    pointer(
+        &mut r,
+        296.0,
+        (thumb_y + thumb_h / 2.0) as f64,
+        ElementState::Pressed,
+    );
+    assert!(r.scroll_drag.is_some());
+    event(
+        &mut r,
+        WindowEvent::PointerMoved {
+            device_id: None,
+            primary: true,
+            position: PhysicalPosition::new(296.0, 300.0),
+            source: PointerSource::Mouse,
+        },
+    );
+    pointer(&mut r, 296.0, 300.0, ElementState::Released);
+    assert_eq!(
+        r.engine.widget_states[&COLLECTION]
+            .as_vgrid()
+            .unwrap()
+            .scroll_y,
+        geometry.max_scroll(120.0)
+    );
+    r.engine
+        .widget_states
+        .get_mut(&COLLECTION)
+        .unwrap()
+        .as_vgrid_mut()
+        .unwrap()
+        .scroll_y = 0.0;
+    publish(&mut r);
+    let mut path = Vec::new();
+    crate::widget::push_interactive_virtual_item_path(&mut path, r.engine.app_state.keys[0]);
+    let child = keyed_item::<0>(0)
+        .unwrap()
+        .keyboard_focus_id(&path)
+        .unwrap();
+    assert!(r.engine.runtime_caches.checkboxes.contains_key(&child));
+    r.engine.app_state.sections[1].first_index = 3;
+    r.engine.app_state.grid_columns = 2;
+    publish(&mut r);
+    assert!(r.engine.runtime_caches.checkboxes.contains_key(&child));
+    click(&mut r, 20.0, 56.0);
+    last(&r, 7, &[100]);
+
+    // Filtering and reflow clamp both scroll and stale selection.
+    r.engine.app_state.keys.truncate(3);
+    r.engine.app_state.sections.truncate(1);
+    r.engine.app_state.enabled = false;
+    r.engine
+        .widget_states
+        .get_mut(&COLLECTION)
+        .unwrap()
+        .as_vgrid_mut()
+        .unwrap()
+        .scroll_y = 999.0;
+    publish(&mut r);
+    let state = r.engine.widget_states[&COLLECTION].as_vgrid().unwrap();
+    assert_eq!(state.scroll_y, 0.0);
+    assert_eq!(state.selected_item, None);
 }
 
 #[test]

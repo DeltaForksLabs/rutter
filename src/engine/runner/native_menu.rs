@@ -241,6 +241,17 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         if self.engine.window.is_none() {
             return Ok(());
         }
+        // No menu transaction consumes viewport geometry at this wait boundary.
+        // Reconcile dirty model publications and live popups as before, but do
+        // not rebuild virtual children after every ordinary mouse-motion batch.
+        if !self.engine.layout_dirty
+            && self.native_menu.is_none()
+            && !self.engine.any_context_menu_open()
+            && !self.any_dropdown_menu_open()
+        {
+            self.engine.native_menu_layout = None;
+            return Ok(());
+        }
         self.reconcile_native_menu_model()?;
         if !self.engine.any_context_menu_open() && !self.any_dropdown_menu_open() {
             self.engine.native_menu_layout = None;

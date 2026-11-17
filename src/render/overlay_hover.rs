@@ -12,7 +12,8 @@ use super::dropdown_menu_overlay::{DropdownMenuOverlayHit, hit_test_dropdown_men
 use super::hit_test::popover_rect;
 use super::search_overlay::search_popup_layout;
 use super::select_overlay::collector::{
-    collect_open_dropdown_overlays, collect_open_search_overlays, collect_open_select_overlays,
+    collect_open_dropdown_overlays, collect_open_search_overlays_with_resources,
+    collect_open_select_overlays,
 };
 use super::select_overlay::select_popup_surface_contains;
 use crate::engine::widget_state::{PopoverState, WidgetState};
@@ -73,7 +74,7 @@ struct OverlayHoverCoverage {
 pub(crate) fn overlay_hover_routes<Msg>(
     input: OverlayHoverInput<'_, '_, Msg>,
 ) -> OverlayHoverRoutes {
-    overlay_hover_routes_with_native(input, None)
+    overlay_hover_routes_with_native(input, None, None)
 }
 
 pub(crate) fn overlay_hover_routes_with_native<Msg>(
@@ -82,8 +83,10 @@ pub(crate) fn overlay_hover_routes_with_native<Msg>(
         super::NativeMenuKind,
         Vec<crate::widgets::dropdown_menu::DropdownMenuSurface>,
     )>,
+    renderer: Option<&super::RichTextRenderer>,
 ) -> OverlayHoverRoutes {
-    let coverage = OverlayHoverCoverage::collect(&input, native);
+    let coverage =
+        OverlayHoverCoverage::collect(&input, native, &super::RichTextResources::new(renderer));
     OverlayHoverRoutes::from_coverage(input.mouse, input.focused_id, coverage)
 }
 
@@ -130,6 +133,7 @@ impl OverlayHoverCoverage {
             super::NativeMenuKind,
             Vec<crate::widgets::dropdown_menu::DropdownMenuSurface>,
         )>,
+        resources: &super::RichTextResources<'_>,
     ) -> Self {
         let covered = native.is_some_and(|(_, surfaces)| {
             surfaces
@@ -147,7 +151,7 @@ impl OverlayHoverCoverage {
             } else {
                 dropdown_captures_hover(input)
             },
-            search: search_captures_hover(input),
+            search: search_captures_hover(input, resources),
             select: select_captures_hover(input),
             popover: popover_captures_hover(input),
         }
@@ -194,8 +198,11 @@ fn dropdown_captures_hover<Msg>(input: &OverlayHoverInput<'_, '_, Msg>) -> bool 
     )
 }
 
-fn search_captures_hover<Msg>(input: &OverlayHoverInput<'_, '_, Msg>) -> bool {
-    collect_open_search_overlays(
+fn search_captures_hover<Msg>(
+    input: &OverlayHoverInput<'_, '_, Msg>,
+    resources: &super::RichTextResources<'_>,
+) -> bool {
+    collect_open_search_overlays_with_resources(
         input.widget,
         input.taffy,
         input.root,
@@ -203,6 +210,7 @@ fn search_captures_hover<Msg>(input: &OverlayHoverInput<'_, '_, Msg>) -> bool {
         input.input_states,
         input.focused_id,
         input.viewport,
+        resources,
     )
     .iter()
     .any(|overlay| {

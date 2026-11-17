@@ -8,8 +8,10 @@
 mod change_callback;
 mod counter;
 pub mod custom;
+mod grid_sections;
 pub(crate) mod id;
 mod virtual_items;
+pub use grid_sections::{GridSection, GridSectionMetrics, GridSections, GridSectionsError};
 
 use std::fmt;
 
@@ -119,13 +121,19 @@ pub fn validate_virtual_grid(columns: usize, item_height: f32) -> Result<(), Wid
 /// let selection = VirtualSelection::multiple(&[1, 4], |_| ());
 /// assert!(matches!(selection, VirtualSelection::Multiple { .. }));
 /// ```
-#[derive(Clone, Copy)]
 pub enum VirtualSelection<'a, Msg> {
     Single(fn(usize) -> Msg),
     Multiple {
         selected: &'a [usize],
         on_change: fn(Vec<usize>) -> Msg,
     },
+}
+
+impl<Msg> Copy for VirtualSelection<'_, Msg> {}
+impl<Msg> Clone for VirtualSelection<'_, Msg> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 impl<'a, Msg> VirtualSelection<'a, Msg> {
@@ -560,6 +568,7 @@ pub(crate) enum WidgetIdTag {
     InteractiveVirtualItem = 47,
     PointerRegion = 48,
     ComboBox = 49,
+    GridSection = 50,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -584,6 +593,20 @@ pub(crate) fn resolve_widget_id(raw_id: u64, tag: WidgetIdTag, path: &[usize]) -
 }
 
 const INTERACTIVE_VIRTUAL_ITEM_PATH_MARKER: usize = usize::MAX;
+
+pub(crate) fn grid_section_id(collection: u64, key: VirtualItemKey) -> u64 {
+    let value = key.get();
+    resolve_subwidget_path_id(
+        collection,
+        WidgetIdTag::GridSection,
+        &[
+            (value & 0xffff) as usize,
+            ((value >> 16) & 0xffff) as usize,
+            ((value >> 32) & 0xffff) as usize,
+            ((value >> 48) & 0xffff) as usize,
+        ],
+    )
+}
 
 pub(crate) fn push_interactive_virtual_item_path(path: &mut Vec<usize>, key: VirtualItemKey) {
     path.push(INTERACTIVE_VIRTUAL_ITEM_PATH_MARKER);
@@ -1234,6 +1257,8 @@ pub enum Widget<'a, Msg> {
 impl<'a, Msg> Widget<'a, Msg> {
     pub(crate) fn virtual_selection(&self) -> Option<VirtualSelectionWith<'a, Msg>> {
         match self {
+            Self::InteractiveVirtualGridContent { items, .. }
+            | Self::InteractiveVirtualGridContentWith { items, .. } => items.selection(),
             Self::VirtualListWith { selection, .. }
             | Self::VirtualListContentWith { selection, .. }
             | Self::VirtualGridWith { selection, .. }

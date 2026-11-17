@@ -17,7 +17,9 @@ use crate::widgets::table_of_contents::layout_nodes;
 mod search;
 mod virtual_items;
 
-pub(crate) use search::{SearchOverlay, collect_open_search_overlays};
+#[cfg(test)]
+pub(crate) use search::collect_open_search_overlays;
+pub(crate) use search::{SearchOverlay, collect_open_search_overlays_with_resources};
 
 #[derive(Clone, Copy)]
 pub(crate) struct SelectOverlay<'a> {
@@ -119,6 +121,7 @@ struct SelectOverlayCollector<'tree, 'widget, 'entry, Msg> {
     context_menu_owners: HashMap<u64, OverlayOwner>,
     searches: Vec<SearchOverlay<'entry>>,
     search_context: Option<(&'tree HashMap<u64, InputWidgetState>, Option<u64>)>,
+    search_resources: Option<&'tree crate::render::RichTextResources<'tree>>,
     path: Vec<usize>,
     clip: Option<SkiaRect>,
     active_owner: OverlayOwner,
@@ -142,6 +145,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             context_menu_owners: HashMap::new(),
             searches: Vec::new(),
             search_context: None,
+            search_resources: None,
             path: Vec::new(),
             clip: Some(SkiaRect::from_xywh(0.0, 0.0, viewport.0, viewport.1)),
             active_owner: OverlayOwner::default(),

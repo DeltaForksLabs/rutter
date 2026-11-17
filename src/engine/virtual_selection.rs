@@ -24,6 +24,7 @@ struct VirtualMultiPointerDrag {
     anchor: usize,
     baseline: BTreeSet<usize>,
     additive: bool,
+    last_index: usize,
 }
 
 impl VirtualMultiSelectionState {
@@ -41,6 +42,35 @@ impl VirtualMultiSelectionState {
 
     pub(crate) fn active(&self) -> Option<usize> {
         self.active
+    }
+
+    pub(crate) fn selected_indices(&self) -> Vec<usize> {
+        self.selected.iter().copied().collect()
+    }
+
+    /// Filter a proposed gesture, not the application's reconciled selection.
+    /// Compare with the pre-gesture set so filtering cannot emit a false change.
+    pub(crate) fn retain_eligible_selection(
+        &mut self,
+        before: &[usize],
+        mut eligible: impl FnMut(usize) -> bool,
+    ) -> Option<Vec<usize>> {
+        self.selected.retain(|&index| eligible(index));
+        if self.active.is_some_and(|index| !eligible(index)) {
+            self.active = self.selected.first().copied();
+        }
+        self.selected
+            .iter()
+            .copied()
+            .ne(before.iter().copied())
+            .then(|| self.selected_indices())
+    }
+
+    pub(crate) fn pointer_continuation_unchanged(&self, index: usize) -> bool {
+        self.pointer_drag
+            .as_ref()
+            .is_some_and(|drag| drag.last_index == index)
+            && self.active == Some(index)
     }
 
     pub(crate) fn select(
@@ -97,6 +127,7 @@ impl VirtualMultiSelectionState {
             anchor,
             baseline,
             additive,
+            last_index: index,
         });
         selection
     }
@@ -107,12 +138,36 @@ impl VirtualMultiSelectionState {
         item_count: usize,
         layout: VirtualMultiSelectionLayout,
     ) -> Option<Vec<usize>> {
+        self.extend_pointer_selection_with_geometry(index, item_count, layout, None)
+    }
+
+    pub(crate) fn extend_pointer_selection_with_geometry(
+        &mut self,
+        index: usize,
+        item_count: usize,
+        layout: VirtualMultiSelectionLayout,
+        geometry: Option<&super::grid_geometry::GridGeometry>,
+    ) -> Option<Vec<usize>> {
         if index >= item_count {
+            return None;
+        }
+        if self.pointer_continuation_unchanged(index) {
             return None;
         }
         let drag = self.pointer_drag.clone()?;
         let before = self.selected.clone();
-        self.selected = pointer_drag_selection(&drag, index, item_count, layout);
+        self.selected = if let Some(geometry) = geometry {
+            let mut selected = if drag.additive {
+                drag.baseline.clone()
+            } else {
+                BTreeSet::new()
+            };
+            selected.extend(geometry.rectangle(drag.anchor, index));
+            selected
+        } else {
+            pointer_drag_selection(&drag, index, item_count, layout)
+        };
+        self.pointer_drag.as_mut()?.last_index = index;
         self.active = Some(index);
         self.anchor = Some(drag.anchor);
         selection_change(&before, &self.selected)
@@ -399,6 +454,62 @@ mod tests {
         assert_eq!(
             state.extend_pointer_selection(6, 8, VirtualMultiSelectionLayout::List),
             Some(vec![1, 2, 3, 4, 5, 6])
+        );
+    }
+
+    #[test]
+    fn same_cell_drag_keeps_toggle_result_and_does_not_emit_another_change() {
+        let mut state = VirtualMultiSelectionState::default();
+        state.reconcile(&[0, 1, 2], 6);
+        assert_eq!(
+            state.begin_pointer_selection(1, 6, true, false),
+            Some(vec![0, 2])
+        );
+        assert_eq!(
+            state.extend_pointer_selection(1, 6, VirtualMultiSelectionLayout::Grid { columns: 3 }),
+            None
+        );
+        assert_eq!(state.active(), Some(1));
+        assert_eq!(state.selected.iter().copied().collect::<Vec<_>>(), [0, 2]);
+    }
+
+    #[test]
+    fn section_rectangle_and_shift_source_range_have_distinct_anchors() {
+        let sections = [
+            crate::GridSection {
+                key: crate::VirtualItemKey::new(1).unwrap(),
+                first_index: 0,
+                label: "Folders",
+            },
+            crate::GridSection {
+                key: crate::VirtualItemKey::new(2).unwrap(),
+                first_index: 5,
+                label: "Files",
+            },
+        ];
+        let geometry = super::super::grid_geometry::GridGeometry::new(
+            12,
+            3,
+            40.0,
+            Some(crate::GridSections::try_new(&sections, 12, Default::default()).unwrap()),
+        );
+        let mut state = VirtualMultiSelectionState::default();
+        state.reconcile(&[0], 12);
+        state.begin_pointer_selection(1, 12, true, false);
+        assert_eq!(
+            state.extend_pointer_selection_with_geometry(
+                10,
+                12,
+                VirtualMultiSelectionLayout::Grid { columns: 3 },
+                Some(&geometry)
+            ),
+            Some(vec![0, 1, 2, 4, 6, 7, 9, 10])
+        );
+        assert_eq!(state.select(6, 12, false, true), Some((1..=6).collect()));
+        state.end_pointer_selection();
+        assert_eq!(
+            state.extend_pointer_selection(7, 12, VirtualMultiSelectionLayout::List),
+            None
         );
     }
 

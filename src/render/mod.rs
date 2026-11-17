@@ -70,6 +70,10 @@ mod captured_pointer_tests;
 mod captured_search_tests;
 #[cfg(test)]
 mod font_resource_tests;
+#[cfg(test)]
+mod grid_section_tests;
+#[cfg(test)]
+mod virtual_resource_tests;
 
 #[cfg(test)]
 use crate::layout::{build_taffy_tree_with_direction, compute_layout};
@@ -98,6 +102,7 @@ pub use self::image_cache::ImageRenderCache;
 use self::overlay_hover::OverlayHoverInput;
 use self::rich_text::RichTextDirection;
 pub use self::rich_text::RichTextRenderer;
+pub(crate) use self::rich_text::RichTextResources;
 use self::table::{TableRenderInput, draw_table};
 use self::table_of_contents::{TableOfContentsNavigationInput, draw_navigation};
 use self::text::{
@@ -329,18 +334,20 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
         Vec<crate::widgets::dropdown_menu::DropdownMenuSurface>,
     )>,
 ) {
-    image_cache.exposed_combo_box = select_overlay::collector::collect_open_search_overlays(
-        widget,
-        taffy,
-        node,
-        widget_states,
-        input_states,
-        focused_id,
-        overlay_canvas::logical_canvas_size(canvas, scale),
-    )
-    .into_iter()
-    .find(|overlay| overlay.combo_box)
-    .map(|overlay| overlay.id);
+    image_cache.exposed_combo_box =
+        select_overlay::collector::collect_open_search_overlays_with_resources(
+            widget,
+            taffy,
+            node,
+            widget_states,
+            input_states,
+            focused_id,
+            overlay_canvas::logical_canvas_size(canvas, scale),
+            &RichTextResources::new(Some(image_cache.rich_text_renderer())),
+        )
+        .into_iter()
+        .find(|overlay| overlay.combo_box)
+        .map(|overlay| overlay.id);
     // Image-only or closed-menu scenes do not need a system font merely to
     // compute context-menu coverage. Resolve it only for retained open menus.
     let context_font = widget_states
@@ -361,6 +368,7 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
             direction: node_layout_direction(taffy, node),
         },
         native_layout,
+        Some(image_cache.rich_text_renderer()),
     );
     let mut path = Vec::new();
     draw_widgets_impl(
@@ -2555,7 +2563,14 @@ fn draw_widgets_impl<'w, Msg>(
             let hovered = gstate
                 .and_then(|state| state.hovered_item)
                 .filter(|_| shows_interaction_effects);
-            let selected_cells = legacy_virtual_selection(selected);
+            let selected_cells = match items.selection() {
+                Some(VirtualSelectionWith::Multiple { selected, .. }) => selected
+                    .iter()
+                    .copied()
+                    .filter(|index| *index < items.len())
+                    .collect(),
+                _ => legacy_virtual_selection(selected),
+            };
             let build_item = |index| items.build_item(index);
             draw_virtual_grid_content(
                 canvas,
@@ -4558,16 +4573,39 @@ fn draw_virtual_grid_content<'w, Msg>(
     draw_virtual_background(canvas, size, theme);
     canvas.save();
     canvas.clip_rect(SkiaRect::from_xywh(0.0, 0.0, size.0, size.1), None, true);
-    for row in visible_virtual_rows(scroll_y, row_h, size.1, row_count) {
-        draw_virtual_grid_content_row(
+    let geometry = crate::engine::grid_geometry::GridGeometry::new(
+        count,
+        columns,
+        row_h,
+        keyed_items.and_then(|items| items.grid_sections()),
+    );
+    if let Some(sections) = keyed_items.and_then(|items| items.grid_sections()) {
+        let font = get_cached_font(ctx.font_cache, "sans-serif", theme.font_body);
+        let mut paint = Paint::default();
+        paint.set_color(theme.on_surface);
+        paint.set_anti_alias(true);
+        for section in geometry.visible_headers(scroll_y, size.1) {
+            draw_bounded_single_line_text(
+                canvas,
+                sections.sections()[section].label,
+                geometry.header_rect(section, size.0, scroll_y),
+                &font,
+                &paint,
+                BoundedTextAlignment::InlineStart(ctx.layout_direction),
+            );
+        }
+    }
+    for index in geometry.visible_items(scroll_y, size.1) {
+        let (column, y) = geometry.item_position(index);
+        draw_virtual_grid_content_cell(
             canvas,
             items,
             keyed_items,
-            row,
+            index,
+            column,
+            y - scroll_y,
+            geometry.item_height(),
             columns,
-            row_h,
-            count,
-            scroll_y,
             selection,
             hovered,
             size,
@@ -4579,54 +4617,14 @@ fn draw_virtual_grid_content<'w, Msg>(
     }
     canvas.restore();
     draw_virtual_collection_focus(canvas, selection, size, theme);
-    if let Some((ratio, thumb_y)) =
+    if keyed_items.is_some() {
+        if let Some((_, thumb_y, thumb_h)) = geometry.scrollbar(scroll_y, size.1) {
+            draw_virtual_scrollbar_bounds(canvas, size, thumb_y, thumb_h, theme);
+        }
+    } else if let Some((ratio, thumb_y)) =
         virtual_grid_scrollbar_metrics(state, scroll_y, row_h, count, columns, row_count, size.1)
     {
         draw_virtual_scrollbar(canvas, size, ratio, thumb_y, theme);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_virtual_grid_content_row<'w, Msg>(
-    canvas: &Canvas,
-    items: &dyn Fn(usize) -> Option<Widget<'w, Msg>>,
-    keyed_items: Option<&KeyedVirtualItems<'w, Msg>>,
-    row: usize,
-    columns: usize,
-    row_h: f32,
-    count: usize,
-    scroll_y: f32,
-    selection: VirtualSelectionPaint<'_>,
-    hovered: Option<usize>,
-    size: (f32, f32),
-    mouse: Point,
-    theme: &Theme,
-    ctx: &mut VirtualItemDrawContext<'_>,
-    path: &mut Vec<usize>,
-) {
-    let y = row as f32 * row_h - scroll_y;
-    for col in 0..columns {
-        let index = row * columns + col;
-        if index >= count {
-            break;
-        }
-        draw_virtual_grid_content_cell(
-            canvas,
-            items,
-            keyed_items,
-            index,
-            col,
-            y,
-            row_h,
-            columns,
-            selection,
-            hovered,
-            size,
-            mouse,
-            theme,
-            ctx,
-            path,
-        );
     }
 }
 
@@ -4949,6 +4947,16 @@ fn draw_virtual_scrollbar(
     theme: &Theme,
 ) {
     let thumb_h = (size.1 * thumb_ratio).max(20.0);
+    draw_virtual_scrollbar_bounds(canvas, size, thumb_y, thumb_h, theme);
+}
+
+fn draw_virtual_scrollbar_bounds(
+    canvas: &Canvas,
+    size: (f32, f32),
+    thumb_y: f32,
+    thumb_h: f32,
+    theme: &Theme,
+) {
     let sb_x = size.0 - SCROLLBAR_W - 2.0;
     draw_virtual_scrollbar_track(canvas, sb_x, size.1, theme);
     draw_virtual_scrollbar_thumb(canvas, sb_x, thumb_y, thumb_h, theme);

@@ -37,6 +37,7 @@ pub(crate) struct SearchOverlay<'a> {
 /// A popup is captured only when its field owns keyboard focus, has an attached
 /// source and was not dismissed. SearchBar additionally requires nonempty text;
 /// ComboBox permits empty-query browsing. Empty results still show feedback.
+#[cfg(test)]
 pub(crate) fn collect_open_search_overlays<'r, 'p, Msg>(
     widget: &'r Widget<'p, Msg>,
     taffy: &TaffyTree<RutterContext>,
@@ -49,8 +50,46 @@ pub(crate) fn collect_open_search_overlays<'r, 'p, Msg>(
 where
     'p: 'r,
 {
+    collect_open_search_overlays_with_resources(
+        widget,
+        taffy,
+        root,
+        widget_states,
+        input_states,
+        focused_id,
+        viewport,
+        &crate::render::RichTextResources::new(None),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_open_search_overlays_with_resources<'r, 'p: 'r, Msg>(
+    widget: &'r Widget<'p, Msg>,
+    taffy: &TaffyTree<RutterContext>,
+    root: NodeId,
+    widget_states: &HashMap<u64, WidgetState>,
+    input_states: &HashMap<u64, InputWidgetState>,
+    focused_id: Option<u64>,
+    viewport: (f32, f32),
+    resources: &crate::render::RichTextResources<'_>,
+) -> Vec<SearchOverlay<'p>> {
+    // These are necessary capture conditions, independent of widget type. Do
+    // not reject empty queries: ComboBox browsing and no-result feedback need
+    // the full traversal, including later blockers and live ancestor clips.
+    let Some(id) = focused_id else {
+        return Vec::new();
+    };
+    if !input_states.contains_key(&id)
+        || widget_states
+            .get(&id)
+            .and_then(WidgetState::as_search)
+            .is_none_or(|state| state.dismissed)
+    {
+        return Vec::new();
+    }
     let mut collector = SelectOverlayCollector::new(taffy, widget_states, viewport)
         .with_search_context(input_states, focused_id);
+    collector.search_resources = Some(resources);
     collector.visit(widget, root, Point::new(0.0, 0.0));
     collector.finish_searches()
 }

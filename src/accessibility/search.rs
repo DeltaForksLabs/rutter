@@ -11,7 +11,7 @@ use crate::engine::widget_state::WidgetState;
 use crate::input_state::InputWidgetState;
 use crate::layout::RutterContext;
 use crate::render::search_overlay::{search_option_rect, search_popup_layout};
-use crate::render::select_overlay::collector::collect_open_search_overlays;
+use crate::render::select_overlay::collector::collect_open_search_overlays_with_resources;
 use crate::widget::{Widget, resolve_search_popup_id, resolve_search_suggestion_id};
 
 pub(super) struct SearchAccessibilityPopup {
@@ -30,6 +30,7 @@ struct SearchAccessibilityOption {
     selected: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn collect_search_accessibility_popups<Msg>(
     widget: &Widget<'_, Msg>,
     taffy: &TaffyTree<RutterContext>,
@@ -38,8 +39,9 @@ pub(super) fn collect_search_accessibility_popups<Msg>(
     input_states: &HashMap<u64, InputWidgetState>,
     focused_id: Option<u64>,
     viewport: (f32, f32),
+    resources: &crate::render::RichTextResources<'_>,
 ) -> HashMap<u64, SearchAccessibilityPopup> {
-    collect_open_search_overlays(
+    collect_open_search_overlays_with_resources(
         widget,
         taffy,
         root,
@@ -47,6 +49,7 @@ pub(super) fn collect_search_accessibility_popups<Msg>(
         input_states,
         focused_id,
         viewport,
+        resources,
     )
     .into_iter()
     .map(|overlay| (overlay.id, popup_from_overlay(&overlay, viewport)))

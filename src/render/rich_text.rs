@@ -97,6 +97,32 @@ pub struct RichTextRenderer {
     paragraph_builds: std::cell::Cell<usize>,
 }
 
+/// One operation borrows the surface renderer, or discovers fonts lazily once
+/// for standalone helpers. Nested virtual items share this same resource.
+pub(crate) struct RichTextResources<'a> {
+    retained: Option<&'a RichTextRenderer>,
+    fallback: std::cell::OnceCell<RichTextRenderer>,
+}
+
+impl<'a> RichTextResources<'a> {
+    pub(crate) fn new(retained: Option<&'a RichTextRenderer>) -> Self {
+        Self {
+            retained,
+            fallback: std::cell::OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn renderer(&self) -> &RichTextRenderer {
+        self.retained
+            .unwrap_or_else(|| self.fallback.get_or_init(RichTextRenderer::new))
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RENDERER_CONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Default for RichTextRenderer {
     fn default() -> Self {
         Self::new()
@@ -159,6 +185,8 @@ impl RichTextRenderer {
     }
 
     pub(crate) fn new() -> Self {
+        #[cfg(test)]
+        RENDERER_CONSTRUCTIONS.with(|count| count.set(count.get() + 1));
         let mut font_collection = FontCollection::new();
         font_collection.set_default_font_manager(FontMgr::new(), Some("sans-serif"));
         font_collection.paragraph_cache_mut().turn_on(false);
@@ -169,6 +197,11 @@ impl RichTextRenderer {
             #[cfg(test)]
             paragraph_builds: std::cell::Cell::new(0),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn construction_count() -> usize {
+        RENDERER_CONSTRUCTIONS.with(std::cell::Cell::get)
     }
 
     pub(crate) fn clear(&mut self) {

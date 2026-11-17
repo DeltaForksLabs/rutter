@@ -9,7 +9,10 @@ use cosmic_text::FontSystem;
 use rutter::spacing;
 use taffy::prelude::*;
 
-use rutter::{AppLogic, RutterRunner, Theme, VirtualSelection, Widget};
+use rutter::{
+    AppLogic, GridSection, GridSections, HeadingLevel, KeyedVirtualItems, RutterRunner, Theme,
+    VirtualItemKey, VirtualSelection, Widget,
+};
 
 use super::{
     layout::responsive_width,
@@ -18,16 +21,45 @@ use super::{
 
 const TOTAL_ITEMS: usize = 1_200;
 
-#[derive(Default)]
 pub struct VGridDemoState {
     pub theme: ExampleTheme,
     pub selected: Vec<usize>,
+    pub file_keys: Vec<VirtualItemKey>,
+    pub file_sections: Vec<GridSection<'static>>,
+    pub selected_files: Vec<usize>,
+}
+
+impl Default for VGridDemoState {
+    fn default() -> Self {
+        Self {
+            theme: ExampleTheme::default(),
+            selected: Vec::new(),
+            selected_files: Vec::new(),
+            file_keys: (1..=120)
+                .map(|key| VirtualItemKey::new(key).unwrap())
+                .collect(),
+            file_sections: vec![
+                GridSection {
+                    key: VirtualItemKey::new(1).unwrap(),
+                    first_index: 0,
+                    label: "Pastas",
+                },
+                GridSection {
+                    key: VirtualItemKey::new(2).unwrap(),
+                    first_index: 5,
+                    label: "Arquivos — documentos e imagens compartilhados",
+                },
+            ],
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub enum Msg {
     ThemeChanged(ExampleTheme),
     SelectionChanged(Vec<usize>),
+    FileSelected(usize),
+    FilesSelected(Vec<usize>),
 }
 
 pub struct VGridDemo;
@@ -53,6 +85,15 @@ impl AppLogic for VGridDemo {
             ..Default::default()
         };
         let grid_s = responsive_width(720.0, Dimension::length(420.0));
+        let file_selection = VirtualSelection::multiple(&s.selected_files, Msg::FilesSelected);
+        let files = KeyedVirtualItems::try_new(&s.file_keys, &file_card)
+            .unwrap()
+            .with_grid_sections(
+                GridSections::try_new(&s.file_sections, s.file_keys.len(), Default::default())
+                    .unwrap(),
+            )
+            .unwrap()
+            .with_selection(file_selection);
 
         super::layout::page("Virtual grid", Widget::Column {
             style: root,
@@ -89,6 +130,19 @@ impl AppLogic for VGridDemo {
                     size: 11.0,
                     style: Style::default(),
                 },
+                Widget::heading(HeadingLevel::H2, "Explorador com seções — seleção múltipla",
+                    // The page owns the 24px separation between independent blocks.
+                    Style::default()),
+                Widget::Text {
+                    content: file_selection_caption(&s.selected_files),
+                    color: None, size: 13.0, style: Style::default(),
+                },
+                Widget::interactive_virtual_grid_content(3, 72.0, files, Msg::FileSelected,
+                    responsive_width(720.0, Dimension::length(240.0))).with_id(71),
+                Widget::Text {
+                    content: "Clique ou arraste para selecionar; Ctrl/Command alterna ou adiciona. Shift estende uma faixa; setas, Home/End, Page Up/Down, Espaço e Ctrl/Command+A também funcionam. Cabeçalhos não são selecionáveis.".into(),
+                    color: None, size: 11.0, style: Style::default(),
+                },
             ],
         })
     }
@@ -97,6 +151,8 @@ impl AppLogic for VGridDemo {
         match msg {
             Msg::ThemeChanged(theme) => s.theme = theme,
             Msg::SelectionChanged(selected) => s.selected = selected,
+            Msg::FileSelected(index) => s.selected_files = vec![index],
+            Msg::FilesSelected(indices) => s.selected_files = indices,
         }
     }
 
@@ -111,6 +167,34 @@ fn grid_selection_caption(selected: &[usize]) -> String {
         [index] => format!("Selecionado: card #{:04}", index + 1),
         indices => format!("{} cards selecionados", indices.len()),
     }
+}
+
+fn file_name(index: usize) -> String {
+    if index < 5 {
+        format!("Pasta {:02}", index + 1)
+    } else {
+        format!("Documento {:03}.txt", index - 4)
+    }
+}
+
+fn file_selection_caption(selected: &[usize]) -> String {
+    match selected {
+        [] => "Nenhum arquivo selecionado.".into(),
+        [index] => format!("Selecionado: {}", file_name(*index)),
+        indices => format!("{} pastas e arquivos selecionados", indices.len()),
+    }
+}
+
+fn file_card<'a>(index: usize) -> Option<Widget<'a, Msg>> {
+    Some(Widget::Text {
+        content: file_name(index),
+        color: None,
+        size: 13.0,
+        style: Style {
+            padding: Rect::length(spacing::SM),
+            ..Style::default()
+        },
+    })
 }
 
 pub fn run() {

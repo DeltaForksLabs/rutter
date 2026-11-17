@@ -324,6 +324,28 @@ impl WidgetIdVisitor {
                 origin,
             ),
             Widget::Table { model, .. } => self.register_table(model, widget, origin),
+            Widget::InteractiveVirtualGridContent { items, .. }
+            | Widget::InteractiveVirtualGridContentWith { items, .. } => {
+                let collection = widget.resolved_id(&self.path).unwrap();
+                if let Some(sections) = items.grid_sections() {
+                    for section in sections.sections() {
+                        let key = section.key.get();
+                        self.insert_subwidget(
+                            super::grid_section_id(collection, section.key),
+                            WidgetIdTag::GridSection,
+                            "GridSection",
+                            &[
+                                (key & 0xffff) as usize,
+                                ((key >> 16) & 0xffff) as usize,
+                                ((key >> 32) & 0xffff) as usize,
+                                ((key >> 48) & 0xffff) as usize,
+                            ],
+                            origin,
+                        )?;
+                    }
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }

@@ -164,6 +164,7 @@ fn native_menu_hover_coverage_uses_configured_panels_and_transparent_gaps() {
                 direction: LayoutDirection::Ltr,
             },
             Some(&native),
+            None,
         );
         assert_eq!(routes.base.shows_interaction_effects, !covered);
         if covered {

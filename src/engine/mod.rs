@@ -8,6 +8,7 @@
 pub mod cursor;
 mod dropdown_menu_runtime;
 pub mod gpu;
+pub(crate) mod grid_geometry;
 pub mod multi_runner;
 pub mod run_error;
 pub mod runner;
@@ -15,6 +16,8 @@ mod scroll_runtime;
 mod table_runtime;
 #[cfg(test)]
 mod test_surface;
+#[cfg(test)]
+mod virtual_grid_profile;
 mod virtual_selection;
 pub mod widget_state;
 
@@ -67,8 +70,10 @@ use crate::render::hit_test::{
     collect_input_ids, collect_input_ids_at_path, collect_stateful_ids,
     collect_stateful_ids_at_path,
 };
+#[cfg(test)]
+use crate::render::select_overlay::collector::collect_open_search_overlays;
 use crate::render::select_overlay::collector::{
-    collect_dropdown_triggers, collect_open_dropdown_overlays, collect_open_search_overlays,
+    collect_dropdown_triggers, collect_open_dropdown_overlays,
 };
 use crate::render::text::TextBufferCache;
 use crate::render::{ImageRenderCache, draw_widgets_with_cache_and_custom_state};
@@ -785,6 +790,8 @@ struct VGridRuntime<Msg> {
     columns: usize,
     item_height: f32,
     item_count: usize,
+    geometry: grid_geometry::GridGeometry,
+    keyed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -793,6 +800,7 @@ pub(crate) struct VirtualMultiSelectionRuntime<Msg> {
     pub(crate) item_count: usize,
     pub(crate) item_height: f32,
     pub(crate) layout: VirtualMultiSelectionLayout,
+    pub(crate) geometry: Option<Rc<grid_geometry::GridGeometry>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1213,8 +1221,14 @@ fn sync_virtual_grid_runtime<Msg: Clone>(
     runtime: VGridRuntime<Msg>,
 ) -> Result<(), WidgetIdError> {
     let resolved_id = widget.resolved_id(path).unwrap();
-    insert_runtime_entry(&mut caches.vgrids, resolved_id, runtime, "virtual grids")?;
     sync_virtual_grid_viewport(states, resolved_id, layout);
+    if let Some(state) = states
+        .get_mut(&resolved_id)
+        .and_then(WidgetState::as_vgrid_mut)
+    {
+        runtime.geometry.clamp(state);
+    }
+    insert_runtime_entry(&mut caches.vgrids, resolved_id, runtime, "virtual grids")?;
     Ok(())
 }
 
@@ -1231,21 +1245,19 @@ fn interactive_list_visible_indices(
     first..last
 }
 
-fn interactive_grid_visible_indices(
+fn interactive_grid_visible_indices<Msg>(
     states: &HashMap<u64, WidgetState>,
     collection_id: u64,
     item_height: f32,
-    item_count: usize,
+    items: &KeyedVirtualItems<'_, Msg>,
     columns: usize,
 ) -> Vec<usize> {
     let Some(state) = states.get(&collection_id).and_then(WidgetState::as_vgrid) else {
         return Vec::new();
     };
-    let (first_row, last_row) = state.visible_row_range(item_height, item_count, columns);
-    let columns = crate::engine::widget_state::normalize_virtual_grid_columns(columns);
-    (first_row * columns..last_row * columns)
-        .filter(|index| *index < item_count)
-        .collect()
+    items
+        .grid_geometry(columns, item_height)
+        .visible_items(state.scroll_y, state.viewport_h)
 }
 
 fn interactive_carousel_visible_indices(
@@ -1318,7 +1330,7 @@ fn collect_interactive_virtual_liveness<Msg>(
                 states,
                 widget.resolved_id(path).unwrap(),
                 *item_height,
-                items.len(),
+                items,
                 *columns,
             ),
             states,
@@ -1520,7 +1532,7 @@ fn interactive_grid_focuses<Msg>(
         states,
         widget.resolved_id(path).unwrap(),
         item_height,
-        items.len(),
+        items,
         columns,
     );
     collect_visible_interactive_focuses(items, indices, states, path)
@@ -1886,6 +1898,13 @@ fn sync_virtual_multi_selection_runtime<Msg: Clone>(
         sync_virtual_multi_selection_state(selection_states, id, selected, runtime.item_count);
     sync_virtual_multi_selection_active(widget_states, id, runtime.layout, active);
     sync_virtual_multi_selection_viewport(widget_states, id, runtime.layout, layout);
+    if let Some(geometry) = &runtime.geometry
+        && let Some(state) = widget_states
+            .get_mut(&id)
+            .and_then(WidgetState::as_vgrid_mut)
+    {
+        geometry.clamp(state);
+    }
     insert_runtime_entry(
         &mut caches.virtual_multi_selections,
         id,
@@ -2779,15 +2798,17 @@ impl<A: AppLogic> RutterEngine<A> {
         ) {
             self.focused_widget_id = Some(parent_id);
         }
-        let search_overlays = collect_open_search_overlays(
-            &widget_tree,
-            &self.taffy,
-            root,
-            &self.widget_states,
-            &self.input_states,
-            self.focused_widget_id,
-            (logical.width as f32, logical.height as f32),
-        );
+        let search_overlays =
+            crate::render::select_overlay::collector::collect_open_search_overlays_with_resources(
+                &widget_tree,
+                &self.taffy,
+                root,
+                &self.widget_states,
+                &self.input_states,
+                self.focused_widget_id,
+                (logical.width as f32, logical.height as f32),
+                &crate::render::RichTextResources::new(Some(self.image_cache.rich_text_renderer())),
+            );
         for overlay in &search_overlays {
             if let Some(runtime) = self.runtime_cache_scratch.searches.get_mut(&overlay.id) {
                 runtime.popup_exposed = true;
@@ -3521,6 +3542,7 @@ impl<A: AppLogic> RutterEngine<A> {
                             item_count: *item_count,
                             item_height: *item_height,
                             layout: VirtualMultiSelectionLayout::List,
+                            geometry: None,
                         },
                     )?
                 }
@@ -3571,19 +3593,47 @@ impl<A: AppLogic> RutterEngine<A> {
                 items,
                 ..
             } => {
-                sync_virtual_grid_runtime(
-                    runtime_caches,
-                    widget_states,
-                    widget,
-                    layout,
-                    path,
-                    VGridRuntime {
-                        on_select: widget.virtual_on_select(),
-                        columns: *columns,
-                        item_height: *item_height,
-                        item_count: items.len(),
-                    },
-                )?;
+                let geometry = items.grid_geometry(*columns, *item_height);
+                if let Some(VirtualSelectionWith::Multiple {
+                    selected,
+                    on_change,
+                }) = items.selection()
+                {
+                    sync_virtual_multi_selection_runtime(
+                        runtime_caches,
+                        widget_states,
+                        selection_states,
+                        widget.resolved_id(path).unwrap(),
+                        layout,
+                        selected,
+                        VirtualMultiSelectionRuntime {
+                            on_change,
+                            item_count: items.len(),
+                            item_height: geometry.item_height(),
+                            layout: VirtualMultiSelectionLayout::Grid { columns: *columns },
+                            geometry: Some(Rc::new(geometry)),
+                        },
+                    )?;
+                } else {
+                    sync_virtual_grid_runtime(
+                        runtime_caches,
+                        widget_states,
+                        widget,
+                        layout,
+                        path,
+                        VGridRuntime {
+                            on_select: match items.selection() {
+                                Some(VirtualSelectionWith::Single(callback)) => callback,
+                                _ => widget.virtual_on_select(),
+                            },
+                            columns: *columns,
+                            item_height: *item_height,
+                            item_count: items.len(),
+                            geometry,
+                            keyed: true,
+                        },
+                    )?;
+                }
             }
             Widget::VirtualGrid {
                 columns,
@@ -3607,9 +3657,16 @@ impl<A: AppLogic> RutterEngine<A> {
                     path,
                     VGridRuntime {
                         on_select: ChangeCallback::from_function(*on_select),
+                        keyed: false,
                         columns: *columns,
                         item_height: *item_height,
                         item_count: *item_count,
+                        geometry: grid_geometry::GridGeometry::new(
+                            *item_count,
+                            *columns,
+                            *item_height,
+                            None,
+                        ),
                     },
                 )?;
             }
@@ -3645,9 +3702,16 @@ impl<A: AppLogic> RutterEngine<A> {
                     path,
                     VGridRuntime {
                         on_select,
+                        keyed: false,
                         columns: *columns,
                         item_height: *item_height,
                         item_count: *item_count,
+                        geometry: grid_geometry::GridGeometry::new(
+                            *item_count,
+                            *columns,
+                            *item_height,
+                            None,
+                        ),
                     },
                 )?,
                 VirtualSelectionWith::Multiple {
@@ -3667,6 +3731,7 @@ impl<A: AppLogic> RutterEngine<A> {
                             item_count: *item_count,
                             item_height: *item_height,
                             layout: VirtualMultiSelectionLayout::Grid { columns: *columns },
+                            geometry: None,
                         },
                     )?
                 }
@@ -3747,11 +3812,22 @@ impl<A: AppLogic> RutterEngine<A> {
                 ..
             } => {
                 let id = widget.resolved_id(path).unwrap();
+                // Disabled grids still need presentation geometry after filtering
+                // or reflow, even though they register no interaction callbacks.
+                if traversal.disabled {
+                    sync_virtual_grid_viewport(widget_states, id, layout);
+                    if let Some(state) = widget_states
+                        .get_mut(&id)
+                        .and_then(WidgetState::as_vgrid_mut)
+                    {
+                        items.grid_geometry(*columns, *item_height).clamp(state);
+                    }
+                }
                 let indices = interactive_grid_visible_indices(
                     widget_states,
                     id,
                     *item_height,
-                    items.len(),
+                    items,
                     *columns,
                 );
                 Self::sync_interactive_virtual_item_metadata(
@@ -4155,6 +4231,7 @@ impl<A: AppLogic> RutterEngine<A> {
                     self.native_menu_layout
                         .as_ref()
                         .filter(|(kind, _)| Some(*kind) == native_menu),
+                    Some(self.image_cache.rich_text_renderer()),
                 )
             });
         }

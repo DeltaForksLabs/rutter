@@ -7,13 +7,9 @@ use std::collections::{HashMap, HashSet};
 use skia_safe::{Point, Rect};
 use taffy::prelude::{NodeId, TaffyTree};
 
-use super::widget_state::{
-    WidgetState, normalize_virtual_grid_columns, virtual_grid_cell_left, virtual_grid_cell_width,
-};
+use super::widget_state::WidgetState;
 use crate::i18n::LayoutDirection;
-use crate::layout::{
-    RutterContext, SCROLLBAR_W, VIRTUAL_GRID_GAP, build_layout_tree, compute_layout_with_renderer,
-};
+use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
 use crate::render::RichTextRenderer;
 use crate::render::hit_test::{
     dialog_card_rect, interactive_carousel_card_rect, modal_card_rect, popover_rect,
@@ -25,6 +21,16 @@ use crate::widget::{
 };
 use crate::widgets::carousel::geometry::carousel_item_frames;
 use crate::widgets::table_of_contents::layout_nodes;
+
+#[cfg(test)]
+thread_local! {
+    static GEOMETRY_WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+#[cfg(test)]
+pub(super) fn geometry_work() -> (usize, usize) {
+    GEOMETRY_WORK.with(std::cell::Cell::get)
+}
 
 #[derive(Debug, Default)]
 pub(super) struct ViewportGeometry {
@@ -48,6 +54,11 @@ pub(super) fn reconcile<Msg>(
     focus: Option<u64>,
     reveal: bool,
 ) -> Vec<u64> {
+    #[cfg(test)]
+    GEOMETRY_WORK.with(|work| {
+        let (passes, layouts) = work.get();
+        work.set((passes + 1, layouts));
+    });
     let (taffy, root, renderer) = layout;
     // Collapsed/hidden layout branches may have no child nodes at all. Start
     // suppressed, then restore only popovers reached through visible geometry.
@@ -372,24 +383,16 @@ impl GeometryPass<'_> {
                 ..
             } => {
                 let state = self.states.get(&id)?.as_vgrid()?;
-                let (first, last) = state.visible_row_range(*item_height, items.len(), *columns);
-                let columns = normalize_virtual_grid_columns(*columns);
-                let frames = (first * columns..(last * columns).min(items.len()))
+                let geometry = items.grid_geometry(*columns, *item_height);
+                let frames = geometry
+                    .visible_items(state.scroll_y, state.viewport_h)
+                    .into_iter()
                     .map(|index| {
                         (
                             index,
-                            Rect::from_xywh(
-                                frame.left
-                                    + virtual_grid_cell_left(
-                                        index % columns,
-                                        frame.width(),
-                                        columns,
-                                    ),
-                                frame.top + (index / columns) as f32 * item_height - state.scroll_y
-                                    + VIRTUAL_GRID_GAP * 0.5,
-                                virtual_grid_cell_width(frame.width(), columns),
-                                (*item_height - VIRTUAL_GRID_GAP).max(12.0),
-                            ),
+                            geometry
+                                .item_rect(index, frame.width(), state.scroll_y)
+                                .with_offset((frame.left, frame.top)),
                         )
                     })
                     .collect();
@@ -440,10 +443,20 @@ impl GeometryPass<'_> {
     ) -> Option<Rect> {
         let key = items.key_at(index)?;
         let item = items.build_item(index)?;
+        // Decorative leaves have no focus, live anchor, slider or pointer-region
+        // geometry. Their text measurement belongs to layout/paint, not this pass.
+        if matches!(item, Widget::Text { .. } | Widget::RichText { .. }) {
+            return None;
+        }
         // Virtual children have no nodes in the retained tree. Rebuild the same
         // item-local layout used by painting, then apply its live viewport origin
         // and keyed identity scope; press-time track geometry is never reused.
         let mut taffy = TaffyTree::new();
+        #[cfg(test)]
+        GEOMETRY_WORK.with(|work| {
+            let (passes, layouts) = work.get();
+            work.set((passes, layouts + 1));
+        });
         let root = build_layout_tree(&mut taffy, &item, direction);
         compute_layout_with_renderer(
             &mut taffy,

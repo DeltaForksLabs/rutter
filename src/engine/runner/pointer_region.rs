@@ -10,9 +10,9 @@ use crate::pointer::{
     DragSourceWith as DragSource, DropTargetWith as DropTarget, PointerEvent, PointerModifiers,
     PointerPhase, SelectedTextDragWith,
 };
-use crate::render::hit_test::{HitResult, hit_test};
+use crate::render::hit_test::HitResult;
 use crate::render::select_overlay::collector::{
-    collect_open_dropdown_overlays, collect_open_search_overlays, collect_open_select_overlays,
+    collect_open_dropdown_overlays, collect_open_select_overlays,
 };
 use crate::widget::id::WidgetIdError;
 
@@ -68,8 +68,12 @@ impl<Msg> Clone for PointerRegionCapture<Msg> {
 
 impl<A: AppLogic + 'static> RutterRunner<A> {
     pub(super) fn refresh_pointer_region_hover(&mut self, left: bool) -> Result<(), WidgetIdError> {
-        self.sync_pointer_region_layout()?;
-        if self.pointer_region_hovered.is_empty()
+        // A clean publication without hover subscribers has nothing to reconcile.
+        // In particular, do not lay out keyed item subtrees for every mouse move.
+        // Dirty publications still synchronize first: they may introduce regions.
+        if !self.engine.layout_dirty
+            && self.engine.widget_id_snapshot.is_some()
+            && self.pointer_region_hovered.is_empty()
             && !self
                 .engine
                 .runtime_caches
@@ -79,6 +83,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         {
             return Ok(());
         }
+        self.sync_pointer_region_layout()?;
         let point = Point::new(self.engine.last_mouse_pos.x, self.engine.last_mouse_pos.y);
         let mut transitions = std::collections::HashMap::<u64, usize>::new();
         for _ in 0..MAX_HOVER_UPDATES {
@@ -586,16 +591,20 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             viewport,
         )
         .is_empty();
-        let search_open = !collect_open_search_overlays(
-            &widget,
-            &self.engine.taffy,
-            self.engine.last_root_node,
-            &self.engine.widget_states,
-            &self.engine.input_states,
-            self.engine.focused_widget_id,
-            viewport,
-        )
-        .is_empty();
+        let search_open =
+            !crate::render::select_overlay::collector::collect_open_search_overlays_with_resources(
+                &widget,
+                &self.engine.taffy,
+                self.engine.last_root_node,
+                &self.engine.widget_states,
+                &self.engine.input_states,
+                self.engine.focused_widget_id,
+                viewport,
+                &crate::render::RichTextResources::new(Some(
+                    self.engine.image_cache.rich_text_renderer(),
+                )),
+            )
+            .is_empty();
         super::has_visible_blocking_overlay(&widget)
             || overlay_open
             || select_open
@@ -892,13 +901,16 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         }
         let widget = A::view(&mut self.engine.app_state);
         let cursor = Point::new(self.engine.last_mouse_pos.x, self.engine.last_mouse_pos.y);
-        let hit = hit_test(
+        let hit = crate::render::hit_test::hit_test_with_resources(
             &widget,
             &self.engine.taffy,
             self.engine.last_root_node,
             cursor,
             Point::new(0.0, 0.0),
             &self.engine.widget_states,
+            &crate::render::RichTextResources::new(Some(
+                self.engine.image_cache.rich_text_renderer(),
+            )),
         );
         Ok(match hit {
             Some(HitResult::PointerRegion(id)) => Some(id),

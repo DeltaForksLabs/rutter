@@ -1,11 +1,6 @@
 //! Search popups portal out of visible keyed items into the actual window viewport.
 use super::{SelectOverlayCollector, intersect_optional, rects_overlap};
-use crate::engine::widget_state::{
-    normalize_virtual_grid_columns, virtual_grid_cell_left, virtual_grid_cell_width,
-};
-use crate::layout::{
-    SCROLLBAR_W, VIRTUAL_GRID_GAP, build_layout_tree, compute_layout_with_renderer,
-};
+use crate::layout::{SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
 use crate::render::RichTextRenderer;
 use crate::render::hit_test::{interactive_carousel_card_rect, virtual_item_physical_size};
 use crate::widget::{KeyedVirtualItems, Widget, push_interactive_virtual_item_path};
@@ -71,21 +66,16 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
                 let Some(state) = self.widget_states.get(&id).and_then(|s| s.as_vgrid()) else {
                     return;
                 };
-                let (first, last) = state.visible_row_range(*item_height, items.len(), *columns);
-                let columns = normalize_virtual_grid_columns(*columns);
-                let frames = (first * columns..(last * columns).min(items.len()))
+                let geometry = items.grid_geometry(*columns, *item_height);
+                let frames = geometry
+                    .visible_items(state.scroll_y, state.viewport_h)
+                    .into_iter()
                     .map(|index| {
                         (
                             index,
-                            Rect::from_xywh(
-                                absolute.x
-                                    + virtual_grid_cell_left(index % columns, size.0, columns),
-                                absolute.y + (index / columns) as f32 * item_height
-                                    - state.scroll_y
-                                    + VIRTUAL_GRID_GAP * 0.5,
-                                virtual_grid_cell_width(size.0, columns),
-                                (*item_height - VIRTUAL_GRID_GAP).max(12.0),
-                            ),
+                            geometry
+                                .item_rect(index, size.0, state.scroll_y)
+                                .with_offset((absolute.x, absolute.y)),
                         )
                     })
                     .collect();
@@ -111,10 +101,19 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             }
             _ => return,
         };
-        let renderer = RichTextRenderer::new();
+        let resources = self
+            .search_resources
+            .expect("search traversal has operation resources");
         for (index, frame) in frames {
             if clip.is_none_or(|clip| rects_overlap(frame, clip)) {
-                self.visit_virtual_search_item(items, index, frame, clip, direction, &renderer);
+                self.visit_virtual_search_item(
+                    items,
+                    index,
+                    frame,
+                    clip,
+                    direction,
+                    resources.renderer(),
+                );
             }
         }
     }
@@ -148,6 +147,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         // behind a later full-tree modal/popover (or create a second root owner).
         let mut child = SelectOverlayCollector::new(&tree, self.widget_states, self.viewport);
         child.search_context = self.search_context;
+        child.search_resources = self.search_resources;
         child.path = self.path.clone();
         push_interactive_virtual_item_path(&mut child.path, key);
         child.clip = intersect_optional(clip, frame);

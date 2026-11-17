@@ -106,6 +106,7 @@ fn hit_at(query: &str, mouse: Point, focused: Option<u64>) -> Option<SearchOverl
     let (taffy, root) = layout_widget(&widget, &states);
 
     hit_test_search_overlay(SearchOverlayHitInput {
+        renderer: None,
         widget: &widget,
         taffy: &taffy,
         root,
@@ -164,6 +165,7 @@ fn informational_suggestions_consume_clicks_without_activation() {
     let (taffy, root) = layout_widget(&widget, &states);
 
     let hit = hit_test_search_overlay(SearchOverlayHitInput {
+        renderer: None,
         widget: &widget,
         taffy: &taffy,
         root,

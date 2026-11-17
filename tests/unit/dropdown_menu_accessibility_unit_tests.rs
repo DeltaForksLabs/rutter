@@ -148,6 +148,7 @@ fn native_dropdown_accessibility_uses_configured_scrolled_bounds_outside_parent(
             direction: crate::i18n::LayoutDirection::Ltr,
         },
         Some(&native),
+        None,
     );
     assert_eq!(
         nodes_with_role(&update, Role::Menu)[0].bounds(),

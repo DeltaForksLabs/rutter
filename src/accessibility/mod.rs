@@ -1,34 +1,24 @@
 // Copyright (c) DeltaForks Labs
 // Licensed under the MIT License OR Apache 2.0.
 
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
+use std::collections::{HashMap, HashSet};
 
 use accesskit::{
     Action, ActivationHandler, DeactivationHandler, Invalid, Node, NodeId,
     Orientation as AccessOrientation, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate,
 };
-use cosmic_text::FontSystem;
 use skia_safe::{Point, Rect as SkiaRect};
 use taffy::prelude::{NodeId as TaffyNodeId, TaffyTree};
 use winit::dpi::PhysicalSize;
 
 use crate::engine::widget_state::WidgetState;
-use crate::engine::widget_state::{
-    normalize_virtual_grid_columns, virtual_grid_cell_left, virtual_grid_cell_width,
-};
 use crate::i18n::LayoutDirection;
 use crate::input_state::InputWidgetState;
-use crate::layout::{
-    RutterContext, SCROLLBAR_W, VIRTUAL_GRID_GAP, build_taffy_tree_with_direction, compute_layout,
-};
-use crate::render::RichTextRenderer;
+use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
 use crate::render::select_overlay::collector::{
     collect_dropdown_triggers, collect_open_dropdown_overlays,
 };
+use crate::render::{RichTextRenderer, RichTextResources};
 use crate::widget::id::resolve_accessibility_path_id;
 use crate::widget::{
     CounterConfig, CustomAccessibility, CustomAccessibilityActions, CustomAccessibilityRole,
@@ -52,6 +42,9 @@ pub(crate) use action_queue::AccessibilityActionInbox;
 #[cfg(test)]
 #[path = "table_tests.rs"]
 mod table_tests;
+
+#[cfg(test)]
+mod grid_section_tests;
 
 #[cfg(test)]
 #[path = "../../tests/unit/widget_spacing_accessibility_unit_tests.rs"]
@@ -97,7 +90,7 @@ pub(crate) fn build_accessibility_update<Msg>(
     root_node: TaffyNodeId,
     inputs: AccessibilityInputs<'_>,
 ) -> TreeUpdate {
-    build_accessibility_update_with_native(taffy, widget, root_node, inputs, None)
+    build_accessibility_update_with_native(taffy, widget, root_node, inputs, None, None)
 }
 
 pub(crate) fn build_accessibility_update_with_native<Msg>(
@@ -109,7 +102,9 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
         crate::render::NativeMenuKind,
         Vec<crate::widgets::dropdown_menu::DropdownMenuSurface>,
     )>,
+    renderer: Option<&RichTextRenderer>,
 ) -> TreeUpdate {
+    let resources = RichTextResources::new(renderer);
     let dropdown_geometries = collect_dropdown_triggers(
         widget,
         taffy,
@@ -146,6 +141,7 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
         inputs.input_states,
         inputs.focused_widget_id,
         inputs.viewport,
+        &resources,
     );
     let mut builder = AccessibilityBuilder::new(
         taffy,
@@ -153,6 +149,7 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
         dropdown_geometries,
         visible_dropdowns,
         search_popups,
+        &resources,
     );
     builder.native_menu_layout = native.cloned();
     let children = builder.collect(
@@ -166,8 +163,15 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
 
 struct AccessibilityBuilder<'layout, 'input> {
     taffy: &'layout TaffyTree<RutterContext>,
+    resources: &'layout RichTextResources<'layout>,
     inputs: AccessibilityInputs<'input>,
     nodes: Vec<(NodeId, Node)>,
+    // Section headings and opt-in multiselect cells use live ancestor geometry;
+    // legacy collection bounds retain their established coordinate contract.
+    grid_header_clip: Rect,
+    grid_header_offset: Point,
+    live_cell_subtree: bool,
+    cell_portals: HashSet<NodeId>,
     dropdown_geometries: HashMap<u64, DropdownAccessibilityGeometry>,
     visible_dropdowns: HashSet<u64>,
     search_popups: HashMap<u64, search::SearchAccessibilityPopup>,
@@ -184,11 +188,22 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         dropdown_geometries: HashMap<u64, DropdownAccessibilityGeometry>,
         visible_dropdowns: HashSet<u64>,
         search_popups: HashMap<u64, search::SearchAccessibilityPopup>,
+        resources: &'layout RichTextResources<'layout>,
     ) -> Self {
         Self {
             taffy,
+            resources,
             inputs,
             nodes: Vec::new(),
+            grid_header_clip: Rect::new(
+                0.0,
+                0.0,
+                inputs.viewport.0 as f64,
+                inputs.viewport.1 as f64,
+            ),
+            grid_header_offset: Point::default(),
+            live_cell_subtree: false,
+            cell_portals: HashSet::new(),
             dropdown_geometries,
             visible_dropdowns,
             search_popups,
@@ -234,8 +249,39 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         abs: Point,
         path: &mut Vec<usize>,
     ) -> Vec<NodeId> {
+        let previous_clip = self.grid_header_clip;
+        let previous_offset = self.grid_header_offset;
+        let node_start = self.nodes.len();
+        // Consume the pending ancestor offset into this subtree's origin once.
+        // Nested ScrollViews accumulate their own offset for the next child.
+        let abs = if self.live_cell_subtree {
+            self.grid_header_offset = Point::default();
+            Point::new(abs.x + previous_offset.x, abs.y + previous_offset.y)
+        } else {
+            abs
+        };
         let frame = LayoutFrame::from_taffy(self.taffy, node, abs);
-        match widget {
+        if matches!(
+            widget,
+            Widget::ScrollView { .. }
+                | Widget::InteractiveVirtualListContent { .. }
+                | Widget::InteractiveVirtualListContentWith { .. }
+                | Widget::InteractiveVirtualGridContent { .. }
+                | Widget::InteractiveVirtualGridContentWith { .. }
+                | Widget::InteractiveCarouselView { .. }
+                | Widget::InteractiveCarouselViewWith { .. }
+        ) {
+            self.clip_grid_headers(frame.rect);
+        }
+        if let Widget::ScrollView { .. } = widget {
+            let offset = widget
+                .resolved_id(path)
+                .and_then(|id| self.inputs.widget_states.get(&id))
+                .and_then(WidgetState::as_scroll)
+                .map_or(0.0, |state| state.offset_y);
+            self.grid_header_offset.y -= offset;
+        }
+        let children = match widget {
             Widget::Disabled { child } => {
                 let start = self.nodes.len();
                 let children = self.collect(child, node, abs, path);
@@ -279,7 +325,17 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
                 self.collect_dialog(widget, child, *visible, node, frame, path)
             }
             Widget::DropdownMenu { label, entries, .. } => {
-                dropdown_menu::collect(self, widget, label, entries, frame, path)
+                let start = self.nodes.len();
+                let children = dropdown_menu::collect(self, widget, label, entries, frame, path);
+                if self.live_cell_subtree {
+                    self.cell_portals.extend(
+                        self.nodes[start..]
+                            .iter()
+                            .map(|(id, _)| *id)
+                            .filter(|id| Some(id) != children.first()),
+                    );
+                }
+                children
             }
             Widget::SearchBar {
                 suggestions: Some(_),
@@ -325,7 +381,33 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             }
             Widget::Custom { .. } => self.collect_custom_leaf(widget, frame, path),
             _ => self.collect_leaf(widget, frame, path),
+        };
+        if self.live_cell_subtree {
+            for (id, node) in &mut self.nodes[node_start..] {
+                if !self.cell_portals.contains(id)
+                    && let Some(bounds) = node.bounds()
+                {
+                    node.set_bounds(intersect_grid_header_rects(self.grid_header_clip, bounds));
+                }
+            }
         }
+        self.grid_header_clip = previous_clip;
+        self.grid_header_offset = previous_offset;
+        children
+    }
+
+    fn grid_header_window_rect(&self, rect: Rect) -> Rect {
+        Rect::new(
+            rect.x0 + self.grid_header_offset.x as f64,
+            rect.y0 + self.grid_header_offset.y as f64,
+            rect.x1 + self.grid_header_offset.x as f64,
+            rect.y1 + self.grid_header_offset.y as f64,
+        )
+    }
+
+    fn clip_grid_headers(&mut self, rect: Rect) {
+        self.grid_header_clip =
+            intersect_grid_header_rects(self.grid_header_clip, self.grid_header_window_rect(rect));
     }
 
     fn collect_children<Msg>(
@@ -402,9 +484,12 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             .map(|state| state.offset_y)
             .unwrap_or(0.0);
         let document_origin = Point::new(viewport.origin.x, viewport.origin.y - offset_y);
+        let previous_clip = self.grid_header_clip;
+        self.clip_grid_headers(viewport.rect);
         path.push(0);
         let document_children = self.collect(document, Some(nodes.content), document_origin, path);
         path.pop();
+        self.grid_header_clip = previous_clip;
         self.push_viewport_node(table_id, viewport.rect, document_children);
         self.push_table_of_contents_node(table_id, frame.rect, navigation);
         vec![access_node_id(table_id)]
@@ -571,6 +656,19 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             collect_indexed_child(self, anchor, node_children.first().copied(), abs, path, 0);
         self.set_expanded_state(anchor_id, open);
         if open {
+            let start = self.nodes.len();
+            let previous_live = self.live_cell_subtree;
+            let previous_clip = self.grid_header_clip;
+            // Floating content owns window-space bounds, rather than the card's clip.
+            if previous_live {
+                self.live_cell_subtree = false;
+                self.grid_header_clip = Rect::new(
+                    0.0,
+                    0.0,
+                    self.inputs.viewport.0 as f64,
+                    self.inputs.viewport.1 as f64,
+                );
+            }
             ids.extend(collect_indexed_child(
                 self,
                 content,
@@ -579,6 +677,12 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
                 path,
                 1,
             ));
+            self.live_cell_subtree = previous_live;
+            self.grid_header_clip = previous_clip;
+            if previous_live {
+                self.cell_portals
+                    .extend(self.nodes[start..].iter().map(|(id, _)| *id));
+            }
         }
         ids
     }
@@ -696,7 +800,9 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
                     ),
                     (width, item_height),
                     path,
+                    self.live_cell_subtree,
                 )
+                .0
             })
             .collect();
         self.push_interactive_collection(widget, frame.rect, path, children);
@@ -718,23 +824,91 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             .widget_states
             .get(&id)
             .and_then(WidgetState::as_vgrid);
-        let (first, last) = state
-            .map(|state| state.visible_row_range(item_height, items.len(), columns))
-            .unwrap_or((0, 0));
-        let columns = normalize_virtual_grid_columns(columns);
+        let geometry = items.grid_geometry(columns, item_height);
         let scroll_y = state.map(|state| state.scroll_y).unwrap_or(0.0);
-        let cell_w = virtual_grid_cell_width(frame_width(frame.rect), columns);
-        let cell_h = (item_height - VIRTUAL_GRID_GAP).max(12.0);
-        let children = (first * columns..last * columns)
-            .filter(|index| *index < items.len())
-            .flat_map(|index| {
-                let row = index / columns;
-                let origin = Point::new(
-                    frame.origin.x
-                        + virtual_grid_cell_left(index % columns, frame_width(frame.rect), columns),
-                    frame.origin.y + row as f32 * item_height - scroll_y + VIRTUAL_GRID_GAP * 0.5,
+        let height = frame_height(frame.rect);
+        let width = frame_width(frame.rect);
+        // Merge by document position so each semantic heading precedes its files.
+        let mut entries: Vec<_> = state
+            .map(|s| geometry.visible_items(scroll_y, s.viewport_h))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|index| (geometry.item_position(index).1, false, index))
+            .collect();
+        if let Some(sections) = items.grid_sections() {
+            for index in geometry.visible_headers(scroll_y, height) {
+                let rect = access_rect(
+                    geometry
+                        .header_rect(index, width, scroll_y)
+                        .with_offset((frame.origin.x, frame.origin.y)),
                 );
-                self.collect_interactive_virtual_item(items, index, origin, (cell_w, cell_h), path)
+                let bounds = intersect_grid_header_rects(
+                    self.grid_header_clip,
+                    self.grid_header_window_rect(rect),
+                );
+                if bounds.x1 <= bounds.x0 || bounds.y1 <= bounds.y0 {
+                    continue;
+                }
+                let section = sections.sections()[index];
+                let mut node = Node::new(Role::Heading);
+                node.set_level(2);
+                node.set_label(section.label);
+                node.set_bounds(bounds);
+                self.nodes.push((
+                    access_node_id(crate::widget::grid_section_id(id, section.key)),
+                    node,
+                ));
+                // Publish the child reference only when its clipped node exists.
+                entries.push((geometry.header_rect(index, width, 0.0).top, true, index));
+            }
+            entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        let children = entries
+            .into_iter()
+            .flat_map(|index| {
+                let (_, header, index) = index;
+                if header {
+                    return vec![access_node_id(crate::widget::grid_section_id(
+                        id,
+                        items.grid_sections().unwrap().sections()[index].key,
+                    ))];
+                }
+                let rect = geometry.item_rect(index, width, scroll_y);
+                let origin = Point::new(frame.origin.x + rect.left, frame.origin.y + rect.top);
+                let selection = items.selection();
+                let multi = matches!(selection, Some(VirtualSelectionWith::Multiple { .. }));
+                let bounds = intersect_grid_header_rects(
+                    self.grid_header_clip,
+                    self.grid_header_window_rect(access_rect(
+                        rect.with_offset((frame.origin.x, frame.origin.y)),
+                    )),
+                );
+                if multi && (bounds.x1 <= bounds.x0 || bounds.y1 <= bounds.y0) {
+                    return Vec::new();
+                }
+                let (children, disabled) = self.collect_interactive_virtual_item(
+                    items,
+                    index,
+                    origin,
+                    (rect.width(), rect.height()),
+                    path,
+                    multi || self.live_cell_subtree,
+                );
+                let Some(VirtualSelectionWith::Multiple { selected, .. }) = selection else {
+                    return children;
+                };
+                let cell_id = virtual_grid_cell_id(id, items.key_at(index).unwrap());
+                let mut cell = Node::new(Role::GridCell);
+                cell.set_bounds(bounds);
+                if disabled {
+                    cell.set_disabled();
+                }
+                cell.set_selected(selected.contains(&index));
+                cell.set_row_index(geometry.item_row(index));
+                cell.set_column_index(geometry.item_position(index).0);
+                cell.set_children(children);
+                self.nodes.push((cell_id, cell));
+                vec![cell_id]
             })
             .collect();
         self.push_interactive_collection(widget, frame.rect, path, children);
@@ -773,7 +947,9 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
                     Point::new(frame.origin.x + rect.left, frame.origin.y + rect.top),
                     (rect.width(), rect.height()),
                     path,
+                    self.live_cell_subtree,
                 )
+                .0
             })
             .collect();
         self.push_interactive_collection(widget, frame.rect, path, children);
@@ -787,28 +963,22 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         origin: Point,
         size: (f32, f32),
         path: &mut Vec<usize>,
-    ) -> Vec<NodeId> {
+        live_cell_subtree: bool,
+    ) -> (Vec<NodeId>, bool) {
         let Some(key) = items.key_at(index) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         let Some(item) = items.build_item(index) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
+        let disabled = matches!(item, Widget::Disabled { .. });
         let mut item_taffy = TaffyTree::new();
-        let fonts = Rc::new(RefCell::new(FontSystem::new()));
-        let root = build_taffy_tree_with_direction(
-            &mut item_taffy,
-            &item,
-            fonts.clone(),
-            self.inputs.widget_states,
-            self.inputs.direction,
-        );
-        compute_layout(
+        let root = build_layout_tree(&mut item_taffy, &item, self.inputs.direction);
+        compute_layout_with_renderer(
             &mut item_taffy,
             root,
             virtual_item_size(size),
-            fonts,
-            &RichTextRenderer::default(),
+            self.resources.renderer(),
         );
         push_interactive_virtual_item_path(path, key);
         let mut item_builder = AccessibilityBuilder::new(
@@ -820,12 +990,18 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             // across the full tree. Reuse it under the keyed path; collecting an
             // item-local popup would constrain it to the card and duplicate IDs.
             std::mem::take(&mut self.search_popups),
+            self.resources,
         );
+        item_builder.grid_header_offset = self.grid_header_offset;
+        item_builder.grid_header_clip = self.grid_header_clip;
+        item_builder.live_cell_subtree = live_cell_subtree;
+        item_builder.clip_grid_headers(rect_from_layout(origin, size.0, size.1));
         let children = item_builder.collect(&item, Some(root), origin, path);
         self.search_popups = std::mem::take(&mut item_builder.search_popups);
+        self.cell_portals.extend(item_builder.cell_portals);
         self.nodes.append(&mut item_builder.nodes);
         pop_interactive_virtual_item_path(path);
-        children
+        (children, disabled)
     }
 
     fn push_interactive_collection<Msg>(
@@ -838,6 +1014,31 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         let id = widget.resolved_id(path).unwrap();
         let role = leaf_role(widget).unwrap_or(Role::ListBox);
         let mut node = self.widget_node(widget, role, rect, path);
+        apply_collection_props(&mut node, widget);
+        if let Widget::InteractiveVirtualGridContent { items, .. }
+        | Widget::InteractiveVirtualGridContentWith { items, .. } = widget
+            && matches!(
+                items.selection(),
+                Some(VirtualSelectionWith::Multiple { .. })
+            )
+            && let Some(index) = self
+                .inputs
+                .widget_states
+                .get(&id)
+                .and_then(WidgetState::as_vgrid)
+                .and_then(|state| state.selected_item)
+            && let Some(key) = items.key_at(index)
+        {
+            let cell_id = virtual_grid_cell_id(id, key);
+            if children.contains(&cell_id)
+                && self
+                    .nodes
+                    .iter()
+                    .any(|(id, node)| *id == cell_id && !node.is_disabled())
+            {
+                node.set_active_descendant(cell_id);
+            }
+        }
         node.set_children(children);
         self.nodes.push((access_node_id(id), node));
     }
@@ -886,8 +1087,12 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         apply_leaf_props(&mut node, widget, self.inputs, path);
         let popup = self.search_popups.get(&search_id);
         let popup_id = popup.map(|popup| popup.listbox_id);
-        self.nodes
-            .extend(search::configure_search_combobox(&mut node, popup));
+        let popup_nodes = search::configure_search_combobox(&mut node, popup);
+        if self.live_cell_subtree {
+            self.cell_portals
+                .extend(popup_nodes.iter().map(|(id, _)| *id));
+        }
+        self.nodes.extend(popup_nodes);
         let node_id = access_node_id(search_id);
         self.nodes.push((node_id, node));
         let mut ids = vec![node_id];
@@ -1033,6 +1238,26 @@ impl LayoutFrame {
 
 fn access_node_id(raw_id: u64) -> NodeId {
     NodeId(raw_id)
+}
+
+fn virtual_grid_cell_id(collection_id: u64, key: crate::VirtualItemKey) -> NodeId {
+    let value = key.get();
+    access_node_id(crate::widget::resolve_subwidget_path_id(
+        collection_id,
+        crate::widget::WidgetIdTag::InteractiveVirtualItem,
+        &[
+            (value & 0xffff) as usize,
+            ((value >> 16) & 0xffff) as usize,
+            ((value >> 32) & 0xffff) as usize,
+            ((value >> 48) & 0xffff) as usize,
+        ],
+    ))
+}
+
+fn intersect_grid_header_rects(a: Rect, b: Rect) -> Rect {
+    let x0 = a.x0.max(b.x0);
+    let y0 = a.y0.max(b.y0);
+    Rect::new(x0, y0, a.x1.min(b.x1).max(x0), a.y1.min(b.y1).max(y0))
 }
 
 fn rect_from_layout(origin: Point, width: f32, height: f32) -> Rect {
@@ -1420,10 +1645,21 @@ fn apply_collection_props<Msg>(node: &mut Node, widget: &Widget<Msg>) {
             node.set_row_count(item_count.div_ceil((*columns).max(1)));
             node.set_column_count((*columns).max(1));
         }
-        Widget::InteractiveVirtualGridContent { items, columns, .. }
-        | Widget::InteractiveVirtualGridContentWith { items, columns, .. } => {
-            node.set_row_count(items.len().div_ceil((*columns).max(1)));
+        Widget::InteractiveVirtualGridContent {
+            items,
+            columns,
+            item_height,
+            ..
+        }
+        | Widget::InteractiveVirtualGridContentWith {
+            items,
+            columns,
+            item_height,
+            ..
+        } => {
+            node.set_row_count(items.grid_geometry(*columns, *item_height).row_count);
             node.set_column_count((*columns).max(1));
+            set_multiselectable_if_needed(node, widget);
         }
         Widget::VirtualGridWithSelection {
             item_count,
@@ -1532,7 +1768,11 @@ fn set_widget_label<Msg>(
         }
         Widget::InteractiveVirtualGridContent { .. }
         | Widget::InteractiveVirtualGridContentWith { .. } => {
-            node.set_label("Interactive virtual grid")
+            node.set_label(virtual_selection_label(
+                widget,
+                "Interactive virtual grid",
+                "Interactive virtual multiselect grid",
+            ))
         }
         Widget::VirtualGridWithSelection { .. }
         | Widget::VirtualGridContentWithSelection { .. }
