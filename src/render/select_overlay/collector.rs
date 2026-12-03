@@ -31,9 +31,9 @@ pub(crate) struct SelectOverlay<'a> {
     owner: OverlayOwner,
 }
 
-pub(crate) struct DropdownOverlay<'a, Msg> {
+pub(crate) struct DropdownOverlay<'a> {
     pub(crate) id: u64,
-    pub(crate) entries: &'a [DropdownMenuEntry<'a, Msg>],
+    pub(crate) entries: Vec<DropdownMenuEntry<'a, ()>>,
     pub(crate) anchor: SkiaRect,
     pub(crate) visible_anchor: SkiaRect,
     pub(crate) state: DropdownMenuState,
@@ -66,21 +66,51 @@ pub(crate) fn collect_open_select_overlays<'a, Msg>(
     collector.finish_selects()
 }
 
+#[cfg(test)]
 pub(crate) fn collect_open_dropdown_overlays<'widget, 'entry, Msg>(
     widget: &'widget Widget<'entry, Msg>,
     taffy: &TaffyTree<RutterContext>,
     root: NodeId,
     widget_states: &HashMap<u64, WidgetState>,
     viewport: (f32, f32),
-) -> Vec<DropdownOverlay<'widget, Msg>>
+) -> Vec<DropdownOverlay<'entry>>
 where
     'entry: 'widget,
 {
+    collect_open_dropdown_overlays_with_resources(
+        widget,
+        taffy,
+        root,
+        widget_states,
+        viewport,
+        &crate::render::RichTextResources::new(None),
+    )
+}
+
+pub(crate) fn collect_open_dropdown_overlays_with_resources<'entry, Msg>(
+    widget: &Widget<'entry, Msg>,
+    taffy: &TaffyTree<RutterContext>,
+    root: NodeId,
+    widget_states: &HashMap<u64, WidgetState>,
+    viewport: (f32, f32),
+    resources: &crate::render::RichTextResources<'_>,
+) -> Vec<DropdownOverlay<'entry>> {
+    if !widget_states
+        .values()
+        .any(|state| state.as_dropdown_menu().is_some_and(|menu| menu.is_open()))
+    {
+        return Vec::new();
+    }
     let mut collector = SelectOverlayCollector::new(taffy, widget_states, viewport);
+    collector.search_resources = Some(resources);
+    collector.collect_dropdowns = widget_states
+        .values()
+        .any(|state| state.as_dropdown_menu().is_some());
     collector.visit(widget, root, Point::new(0.0, 0.0));
     collector.finish_dropdowns()
 }
 
+#[cfg(test)]
 pub(crate) fn collect_dropdown_triggers<'widget, 'entry, Msg>(
     widget: &'widget Widget<'entry, Msg>,
     taffy: &TaffyTree<RutterContext>,
@@ -91,7 +121,29 @@ pub(crate) fn collect_dropdown_triggers<'widget, 'entry, Msg>(
 where
     'entry: 'widget,
 {
+    collect_dropdown_triggers_with_resources(
+        widget,
+        taffy,
+        root,
+        widget_states,
+        viewport,
+        &crate::render::RichTextResources::new(None),
+    )
+}
+
+pub(crate) fn collect_dropdown_triggers_with_resources<Msg>(
+    widget: &Widget<'_, Msg>,
+    taffy: &TaffyTree<RutterContext>,
+    root: NodeId,
+    widget_states: &HashMap<u64, WidgetState>,
+    viewport: (f32, f32),
+    resources: &crate::render::RichTextResources<'_>,
+) -> Vec<DropdownTrigger> {
     let mut collector = SelectOverlayCollector::new(taffy, widget_states, viewport);
+    collector.search_resources = Some(resources);
+    collector.collect_dropdowns = widget_states
+        .values()
+        .any(|state| state.as_dropdown_menu().is_some());
     collector.visit(widget, root, Point::new(0.0, 0.0));
     collector.finish_dropdown_triggers()
 }
@@ -116,7 +168,9 @@ struct SelectOverlayCollector<'tree, 'widget, 'entry, Msg> {
     widget_states: &'tree HashMap<u64, WidgetState>,
     viewport: (f32, f32),
     overlays: Vec<SelectOverlay<'entry>>,
-    dropdowns: Vec<DropdownOverlay<'widget, Msg>>,
+    dropdowns: Vec<DropdownOverlay<'entry>>,
+    collect_dropdowns: bool,
+    widget_type: std::marker::PhantomData<&'widget Msg>,
     dropdown_triggers: Vec<DropdownTrigger>,
     context_menu_owners: HashMap<u64, OverlayOwner>,
     searches: Vec<SearchOverlay<'entry>>,
@@ -141,6 +195,8 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             viewport,
             overlays: Vec::new(),
             dropdowns: Vec::new(),
+            collect_dropdowns: false,
+            widget_type: std::marker::PhantomData,
             dropdown_triggers: Vec::new(),
             context_menu_owners: HashMap::new(),
             searches: Vec::new(),
@@ -160,7 +216,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         self.overlays
     }
 
-    fn finish_dropdowns(mut self) -> Vec<DropdownOverlay<'widget, Msg>> {
+    fn finish_dropdowns(mut self) -> Vec<DropdownOverlay<'entry>> {
         self.dropdowns
             .retain(|overlay| overlay.owner == self.top_owner);
         self.dropdowns
@@ -206,6 +262,25 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             Widget::DropdownMenu { entries, .. } => {
                 self.capture_dropdown(widget, entries, absolute, size)
             }
+            Widget::Breadcrumb { model, .. } => {
+                use crate::widgets::breadcrumb::geometry::{
+                    plan_for_node, target_entries, target_id,
+                };
+                if let Some(plan) = plan_for_node(self.taffy, node) {
+                    let owner = widget.resolved_id(&self.path).unwrap();
+                    for slot in &plan.slots {
+                        if let Some(entries) = target_entries(model, &plan, slot.target) {
+                            let mut anchor = slot.rect;
+                            anchor.offset(absolute);
+                            self.capture_dropdown_at(
+                                target_id(owner, model, slot.target),
+                                entries,
+                                anchor,
+                            );
+                        }
+                    }
+                }
+            }
             Widget::ContextMenu { child, .. } => {
                 // A context menu has no visible trigger: ownership is independent
                 // of its retained open flag and of the child's trigger geometry.
@@ -222,9 +297,9 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             | Widget::InteractiveCarouselViewWith { .. }
             | Widget::InteractiveVirtualGridContent { .. }
             | Widget::InteractiveCarouselView { .. }
-                if self.search_context.is_some() =>
+                if self.search_context.is_some() || self.collect_dropdowns =>
             {
-                self.visit_virtual_searches(widget, node, absolute, size)
+                self.visit_virtual_popups(widget, node, absolute, size)
             }
             Widget::ScrollView { child, .. } => {
                 self.visit_scroll(widget, child, node, absolute, size)
@@ -292,12 +367,21 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
     fn capture_dropdown(
         &mut self,
         widget: &Widget<'entry, Msg>,
-        entries: &'widget [DropdownMenuEntry<'entry, Msg>],
+        entries: &[DropdownMenuEntry<'entry, Msg>],
         absolute: Point,
         size: (f32, f32),
     ) {
         let id = widget.resolved_id(&self.path).unwrap();
         let anchor = SkiaRect::from_xywh(absolute.x, absolute.y, size.0, size.1);
+        self.capture_dropdown_at(id, entries, anchor);
+    }
+
+    fn capture_dropdown_at(
+        &mut self,
+        id: u64,
+        entries: &[DropdownMenuEntry<'entry, Msg>],
+        anchor: SkiaRect,
+    ) {
         if self.clip.is_some_and(|clip| !rects_overlap(anchor, clip)) {
             return;
         }
@@ -318,7 +402,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         }
         self.dropdowns.push(DropdownOverlay {
             id,
-            entries,
+            entries: crate::widgets::dropdown_menu::display_entries(entries),
             anchor,
             visible_anchor,
             state: state.clone(),

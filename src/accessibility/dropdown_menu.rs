@@ -22,28 +22,29 @@ pub(super) fn collect<Msg>(
     widget_path: &[usize],
 ) -> Vec<NodeId> {
     let raw_id = widget.resolved_id(widget_path).unwrap();
+    collect_from_trigger(builder, raw_id, label, entries, frame)
+}
+
+pub(super) fn collect_from_trigger<Msg>(
+    builder: &mut AccessibilityBuilder<'_, '_>,
+    raw_id: u64,
+    label: &str,
+    entries: &[DropdownMenuEntry<'_, Msg>],
+    frame: LayoutFrame,
+) -> Vec<NodeId> {
     if !builder.dropdown_geometries.contains_key(&raw_id) {
         return Vec::new();
     }
     let state = dropdown_state(builder, raw_id);
     let surfaces = menu_surfaces(builder, raw_id, frame, entries, &state);
-    let menu_id = open_root_menu(
-        builder,
-        widget,
-        label,
-        entries,
-        &state,
-        &surfaces,
-        widget_path,
-    );
+    let menu_id = open_root_menu(builder, raw_id, label, entries, &state, &surfaces);
     let trigger_id = push_trigger(
         builder,
-        widget,
+        raw_id,
         label,
         trigger_bounds(builder, raw_id, frame.rect),
         &state,
         menu_id,
-        widget_path,
     );
     match menu_id {
         Some(menu_id) => vec![trigger_id, menu_id],
@@ -103,38 +104,27 @@ fn trigger_bounds(builder: &AccessibilityBuilder<'_, '_>, id: u64, fallback: Rec
 
 fn open_root_menu<Msg>(
     builder: &mut AccessibilityBuilder<'_, '_>,
-    widget: &Widget<'_, Msg>,
+    raw_id: u64,
     label: &str,
     entries: &[DropdownMenuEntry<'_, Msg>],
     state: &DropdownMenuState,
     surfaces: &[DropdownMenuSurface],
-    widget_path: &[usize],
 ) -> Option<NodeId> {
     if !state.is_open() {
         return None;
     }
-    collect_level(
-        builder,
-        widget,
-        label,
-        entries,
-        state,
-        surfaces,
-        widget_path,
-        &[],
-    )
+    collect_level(builder, raw_id, label, entries, state, surfaces, &[])
 }
 
-fn push_trigger<Msg>(
+fn push_trigger(
     builder: &mut AccessibilityBuilder<'_, '_>,
-    widget: &Widget<'_, Msg>,
+    raw_id: u64,
     label: &str,
     bounds: Rect,
     state: &DropdownMenuState,
     menu_id: Option<NodeId>,
-    widget_path: &[usize],
 ) -> NodeId {
-    let id = access_node_id(widget.resolved_id(widget_path).unwrap());
+    let id = access_node_id(raw_id);
     let mut node = Node::new(Role::Button);
     node.set_bounds(bounds);
     node.set_label(label);
@@ -153,12 +143,11 @@ fn push_trigger<Msg>(
 #[allow(clippy::too_many_arguments)]
 fn collect_level<Msg>(
     builder: &mut AccessibilityBuilder<'_, '_>,
-    widget: &Widget<'_, Msg>,
+    raw_id: u64,
     label: &str,
     root_entries: &[DropdownMenuEntry<'_, Msg>],
     state: &DropdownMenuState,
     surfaces: &[DropdownMenuSurface],
-    widget_path: &[usize],
     level_path: &[usize],
 ) -> Option<NodeId> {
     let surface = surfaces
@@ -167,15 +156,14 @@ fn collect_level<Msg>(
     let entries = entries_at_level(root_entries, level_path)?;
     let children = collect_items(
         builder,
-        widget,
+        raw_id,
         root_entries,
         entries,
         state,
         surfaces,
-        widget_path,
         surface,
     );
-    let id = menu_node_id(widget, widget_path, level_path)?;
+    let id = menu_node_id(raw_id, level_path);
     let mut node = Node::new(Role::Menu);
     node.set_bounds(access_rect(surface.rect));
     node.set_label(label);
@@ -188,12 +176,11 @@ fn collect_level<Msg>(
 #[allow(clippy::too_many_arguments)]
 fn collect_items<Msg>(
     builder: &mut AccessibilityBuilder<'_, '_>,
-    widget: &Widget<'_, Msg>,
+    raw_id: u64,
     root_entries: &[DropdownMenuEntry<'_, Msg>],
     entries: &[DropdownMenuEntry<'_, Msg>],
     state: &DropdownMenuState,
     surfaces: &[DropdownMenuSurface],
-    widget_path: &[usize],
     surface: &DropdownMenuSurface,
 ) -> Vec<NodeId> {
     entries
@@ -202,14 +189,13 @@ fn collect_items<Msg>(
         .filter_map(|(index, entry)| {
             collect_item(
                 builder,
-                widget,
+                raw_id,
                 root_entries,
                 entries,
                 entry,
                 index,
                 state,
                 surfaces,
-                widget_path,
                 surface,
             )
         })
@@ -219,35 +205,27 @@ fn collect_items<Msg>(
 #[allow(clippy::too_many_arguments)]
 fn collect_item<Msg>(
     builder: &mut AccessibilityBuilder<'_, '_>,
-    widget: &Widget<'_, Msg>,
+    raw_id: u64,
     root_entries: &[DropdownMenuEntry<'_, Msg>],
     level_entries: &[DropdownMenuEntry<'_, Msg>],
     entry: &DropdownMenuEntry<'_, Msg>,
     index: usize,
     state: &DropdownMenuState,
     surfaces: &[DropdownMenuSurface],
-    widget_path: &[usize],
     surface: &DropdownMenuSurface,
 ) -> Option<NodeId> {
     let role = entry_role(entry.kind())?;
     let path = appended_path(&surface.level_path, index);
-    let id = access_node_id(widget.dropdown_menu_item_focus_id(widget_path, &path)?);
+    let id = access_node_id(crate::widget::resolve_dropdown_item_id(raw_id, &path));
     let mut node = menu_item_node(
         entry,
         role,
         access_rect(clipped_row_rect(surface, level_entries, index)?),
     );
     apply_submenu_expansion(&mut node, entry, state, &path);
-    if let Some(submenu_id) = collect_submenu(
-        builder,
-        widget,
-        root_entries,
-        entry,
-        state,
-        surfaces,
-        widget_path,
-        &path,
-    ) {
+    if let Some(submenu_id) =
+        collect_submenu(builder, raw_id, root_entries, entry, state, surfaces, &path)
+    {
         node.set_children(vec![submenu_id]);
     }
     builder.nodes.push((id, node));
@@ -287,12 +265,11 @@ fn clipped_row_rect<Msg>(
 #[allow(clippy::too_many_arguments)]
 fn collect_submenu<Msg>(
     builder: &mut AccessibilityBuilder<'_, '_>,
-    widget: &Widget<'_, Msg>,
+    raw_id: u64,
     root_entries: &[DropdownMenuEntry<'_, Msg>],
     entry: &DropdownMenuEntry<'_, Msg>,
     state: &DropdownMenuState,
     surfaces: &[DropdownMenuSurface],
-    widget_path: &[usize],
     path: &[usize],
 ) -> Option<NodeId> {
     if entry.kind() != DropdownMenuEntryKind::Submenu
@@ -303,12 +280,11 @@ fn collect_submenu<Msg>(
     }
     collect_level(
         builder,
-        widget,
+        raw_id,
         entry.label()?,
         root_entries,
         state,
         surfaces,
-        widget_path,
         path,
     )
 }
@@ -361,17 +337,8 @@ fn apply_submenu_expansion<Msg>(
     }
 }
 
-fn menu_node_id<Msg>(
-    widget: &Widget<'_, Msg>,
-    widget_path: &[usize],
-    level_path: &[usize],
-) -> Option<NodeId> {
-    let raw = if level_path.is_empty() {
-        widget.dropdown_menu_popup_id(widget_path)?
-    } else {
-        widget.dropdown_menu_submenu_popup_id(widget_path, level_path)?
-    };
-    Some(access_node_id(raw))
+fn menu_node_id(raw_id: u64, level_path: &[usize]) -> NodeId {
+    access_node_id(crate::widget::resolve_dropdown_popup_id(raw_id, level_path))
 }
 
 fn entry_role(kind: DropdownMenuEntryKind) -> Option<Role> {

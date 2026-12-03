@@ -83,11 +83,14 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                     self.engine.last_root_node,
                     &self.engine.widget_states,
                     (viewport.width, viewport.height),
+                    &crate::render::RichTextResources::new(Some(
+                        self.engine.image_cache.rich_text_renderer(),
+                    )),
                 );
                 menus.iter().find(|menu| menu.id == id).map(|menu| {
                     resolve_native_menu_surfaces(
                         &popup.requested_surfaces,
-                        menu.entries,
+                        &menu.entries,
                         &menu.state,
                         requested_origin,
                         configured,

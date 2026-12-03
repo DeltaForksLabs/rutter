@@ -62,6 +62,7 @@ pub(crate) enum WidgetStructureKind {
     VirtualGridWithSelection,
     VirtualGridContentWithSelection,
     DropdownMenu,
+    Breadcrumb,
     Custom,
     PointerRegion,
 }
@@ -124,6 +125,7 @@ impl WidgetStructureKind {
             Self::VirtualGridWithSelection => "VirtualGridWithSelection",
             Self::VirtualGridContentWithSelection => "VirtualGridContentWithSelection",
             Self::DropdownMenu => "DropdownMenu",
+            Self::Breadcrumb => "Breadcrumb",
             Self::Custom => "Custom",
             Self::PointerRegion => "PointerRegion",
         }
@@ -187,6 +189,7 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         Widget::Toast { .. } => Kind::Toast,
         Widget::ContextMenu { .. } => Kind::ContextMenu,
         Widget::DropdownMenu { .. } => Kind::DropdownMenu,
+        Widget::Breadcrumb { .. } => Kind::Breadcrumb,
         Widget::Custom { .. } => Kind::Custom,
         Widget::PointerRegion { .. } | Widget::PointerRegionWith { .. } => Kind::PointerRegion,
         Widget::Popover { open: true, .. } => Kind::PopoverOpen,

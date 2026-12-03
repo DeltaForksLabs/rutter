@@ -328,6 +328,20 @@ impl GeometryPass<'_> {
                     }
                 }
             }
+            Widget::Breadcrumb { model, .. } => {
+                use crate::widgets::breadcrumb::geometry::{plan_for_node, target_id};
+                let owner = widget.resolved_id(&self.path)?;
+                let plan = plan_for_node(self.taffy, node)?;
+                for slot in &plan.slots {
+                    let id = target_id(owner, model, slot.target);
+                    if !visible {
+                        self.geometry.hidden_focus.insert(id);
+                    }
+                    if visible && Some(id) == self.focus {
+                        target = Some(slot.rect.with_offset(absolute));
+                    }
+                }
+            }
             _ => {}
         }
         target

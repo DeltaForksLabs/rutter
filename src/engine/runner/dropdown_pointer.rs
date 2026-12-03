@@ -15,7 +15,7 @@ use crate::render::dropdown_menu_overlay::{
     dropdown_menu_scroll_target_at,
 };
 use crate::render::hit_test::ContextMenuOverlayHit;
-use crate::render::select_overlay::collector::collect_open_dropdown_overlays;
+use crate::render::select_overlay::collector::collect_open_dropdown_overlays_with_resources as collect_open_dropdown_overlays;
 
 #[derive(Debug, Clone, Default)]
 struct DropdownCursorTargets {
@@ -387,6 +387,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             self.engine.last_root_node,
             &self.engine.widget_states,
             viewport,
+            &crate::render::RichTextResources::new(Some(
+                self.engine.image_cache.rich_text_renderer(),
+            )),
         );
         Ok(DropdownCursorTargets {
             hover: dropdown_menu_entry_hover_at(&overlays, point, viewport, direction),

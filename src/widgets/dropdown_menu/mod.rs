@@ -9,6 +9,61 @@ mod state;
 pub use model::{DropdownMenuEntry, DropdownMenuEntryKind};
 pub use state::DropdownMenuState;
 
+/// Own only presentation structure so portals can outlive reconstructed items.
+/// Application messages remain exclusively in the current engine runtime.
+pub(crate) fn display_entries<'a, Msg>(
+    entries: &[DropdownMenuEntry<'a, Msg>],
+) -> Vec<DropdownMenuEntry<'a, ()>> {
+    entries
+        .iter()
+        .map(|entry| match entry {
+            DropdownMenuEntry::Item {
+                label,
+                message,
+                key,
+            } => DropdownMenuEntry::Item {
+                label,
+                message: message.as_ref().map(|_| ()),
+                key: *key,
+            },
+            DropdownMenuEntry::Checkbox {
+                label,
+                checked,
+                message,
+                key,
+            } => DropdownMenuEntry::Checkbox {
+                label,
+                checked: *checked,
+                message: message.as_ref().map(|_| ()),
+                key: *key,
+            },
+            DropdownMenuEntry::Radio {
+                label,
+                selected,
+                message,
+                key,
+            } => DropdownMenuEntry::Radio {
+                label,
+                selected: *selected,
+                message: message.as_ref().map(|_| ()),
+                key: *key,
+            },
+            DropdownMenuEntry::Submenu {
+                label,
+                entries,
+                enabled,
+                key,
+            } => DropdownMenuEntry::Submenu {
+                label,
+                entries: display_entries(entries),
+                enabled: *enabled,
+                key: *key,
+            },
+            DropdownMenuEntry::Separator => DropdownMenuEntry::Separator,
+        })
+        .collect()
+}
+
 #[allow(unused_imports)]
 pub(crate) use geometry::{
     DropdownMenuSurface, ITEM_ROW_HEIGHT, MAX_HEIGHT, MENU_PADDING, MIN_WIDTH, ROOT_GAP,

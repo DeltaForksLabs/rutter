@@ -811,6 +811,28 @@ fn hit_test_impl<Msg: Clone>(
         Widget::DropdownMenu { .. } => Some(HitResult::DropdownMenuToggle(
             widget.resolved_id(path).unwrap(),
         )),
+        Widget::Breadcrumb { model, .. } => {
+            use crate::widgets::breadcrumb::geometry::{
+                BreadcrumbTarget, plan_for_node, target_entries, target_id,
+            };
+            let plan = plan_for_node(taffy, node_id)?;
+            let local = Point::new(mouse.x - abs_pos.x, mouse.y - abs_pos.y);
+            let slot = plan.slots.iter().find(|slot| slot.rect.contains(local))?;
+            let id = target_id(widget.resolved_id(path).unwrap(), model, slot.target);
+            if target_entries(model, &plan, slot.target).is_some() {
+                return Some(HitResult::DropdownMenuToggle(id));
+            }
+            let BreadcrumbTarget::Item(index) = slot.target else {
+                return None;
+            };
+            model.items()[index]
+                .message()
+                .cloned()
+                .map(|msg| HitResult::Message {
+                    focus_id: Some(id),
+                    msg,
+                })
+        }
         Widget::Custom { widget: custom, .. } if custom.interaction().supports_pointer() => {
             Some(HitResult::CustomPointer {
                 id: widget.resolved_id(path).unwrap(),
@@ -1912,6 +1934,21 @@ fn collect_stateful_ids_impl<Msg>(
         }
         Widget::DropdownMenu { .. } => {
             out.push((widget.resolved_id(path).unwrap(), "dropdown_menu"))
+        }
+        Widget::Breadcrumb { model, .. } => {
+            let owner = widget.resolved_id(path).unwrap();
+            out.push((
+                crate::widgets::breadcrumb::overflow_id(owner),
+                "dropdown_menu",
+            ));
+            for item in model.items() {
+                if item.entries().is_some() {
+                    out.push((
+                        crate::widgets::breadcrumb::item_id(owner, item.key()),
+                        "dropdown_menu",
+                    ));
+                }
+            }
         }
         Widget::Spinner { .. } => out.push((widget.resolved_id(path).unwrap(), "anim")),
         Widget::ScrollView { child, .. } => {

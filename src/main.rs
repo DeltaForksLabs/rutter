@@ -8,6 +8,8 @@
 // first CLI argument; omitting it starts the complete `form` demo by default:
 //   cargo run -- accordion
 //   cargo run -- advanced
+//   cargo run -- breadcrumb
+//   cargo run -- breadcrumb_rtl
 //   cargo run -- button_content
 //   cargo run -- calendar
 //   cargo run -- carousel
@@ -51,6 +53,8 @@ fn main() {
     match demo.as_str() {
         "accordion" => widget_examples::accordion_demo::run(),
         "advanced" => widget_examples::advanced_widgets_demo::run(),
+        "breadcrumb" => widget_examples::breadcrumb_demo::run(),
+        "breadcrumb_rtl" => widget_examples::breadcrumb_demo::run_rtl(),
         "button_content" => widget_examples::button_content_demo::run(),
         "calendar" => widget_examples::calendar_demo::run(),
         "carousel" => widget_examples::carousel_demo::run(),

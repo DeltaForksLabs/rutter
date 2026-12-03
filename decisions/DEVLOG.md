@@ -1,5 +1,61 @@
 # Development Log
 
+## [2026-12-02T23:08:20-03:00] - Prepare Breadcrumb Release - 0.51.0
+
+**Context:** The user reported both Breadcrumb examples functional after manual testing and requested a version bump and commit.
+
+**Challenge:** Synchronize release metadata without dependency upgrades, preserve the user's unrelated `.gitignore` modification, and clearly communicate the new public enum variants.
+
+**Decision:** Bump the pre-1.0 minor version from 0.50.0 to 0.51.0 for the built-in Breadcrumb feature. Update the authoritative manifest and current README announcement, retain the 0.50.0 announcement as history, and refresh only the root package lock entry through Cargo. Mark the combined feature commit as breaking for downstream exhaustive `Widget` and `RutterContext` matches. Include the implementation, regression tests, examples and documentation in one commit; exclude `.gitignore`.
+
+**Files Changed:** `Cargo.toml`, Cargo-refreshed `Cargo.lock`, `README.md` and this log, together with the Breadcrumb implementation, shared runtime/geometry integration, tests and examples described in the preceding development entry.
+
+**Validation:** Resource-intensive checks ran sequentially for 0.51.0. Compilation/lint/test commands used `env CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0`; tests additionally used `CARGO_PROFILE_TEST_DEBUG=0`:
+
+- `cargo +stable update --workspace --offline --manifest-path "/home/p_daniel/Labs/Isolated_Environment/rustLang@Projects/rutter/Cargo.toml"`: passed. Reviewed the manifest/lock diff: only the root `rutter` package version changes from 0.50.0 to 0.51.0; no dependency version or checksum changes.
+- `cargo +stable test -p rutter --locked --offline --all-targets --all-features -- --test-threads=2`: **1,594 passed, zero failed, 44 ignored** across 28 targets. Full local output: `tool_239af2b1d001sqJKB7RzB3sO8I`.
+- `cargo +stable test -p rutter --locked --offline --all-features --doc -- --test-threads=2`: **334 passed** (332 main-group tests plus two compile-fail tests).
+- `cargo +stable clippy -p rutter --locked --offline --all-targets --all-features -- -D warnings`: passed.
+- `cargo +stable build -p rutter --locked --offline --bin rutter`: passed.
+- `cargo +stable fmt -p rutter -- --check` and `git diff --check`: passed. Reviewed status, release metadata, implementation diffs and the recent ten commits; the index was initially empty.
+- The user independently reported both `breadcrumb` and `breadcrumb_rtl` functional after manual testing; platform, backend, scaling and assistive-technology coverage were not specified. No additional native/manual smoke was performed by the agent for the version-only change.
+
+**Compatibility / limits:** No new dependencies, stored-data migration or other generated-file changes. Exhaustive matches must handle `Widget::Breadcrumb` and `RutterContext::Breadcrumb`. The user's manual report supplements, but does not broaden, the automated coverage documented below into a cross-platform, hardware-GPU or live-screen-reader acceptance claim. No tag, push or publication was requested. The pre-existing `.gitignore` change remains excluded from the release commit.
+
+## [2026-12-02T17:55:21-03:00] - Add Responsive Breadcrumb Navigation - Unreleased
+
+**Context:** Add a built-in Breadcrumb with custom separators, grouped ancestors, allocated-width middle collapse, RTL, keyboard navigation and accessibility.
+
+**Challenge:** Keep layout, painting, pointer targets, focus order, scroll reveal, popup anchors and accessibility in agreement after local width constraints, live ancestor scrolling and model changes. Taffy can skip measurement for explicitly sized leaves, so collapse cannot depend on a previously observed measurement width.
+
+**Decision:** Validate unique nonzero application keys and exactly one terminal current page in `BreadcrumbModel`. Prepare and cache intrinsic paragraph metrics before layout, excluding derived metrics from context equality, then derive the visible path from the final allocated content box. Preserve the root/current endpoints and nearest ancestors; project the hidden contiguous range into the shared dropdown runtime, retaining hidden groups as submenus. Use stable keyed level IDs and explicit shared-menu trigger adapters. Ellipsize compact labels while retaining complete accessible names; stack targets with intrinsic document height when the remaining minimum targets cannot fit horizontally. Reconcile changed menu membership and use current application messages. Expose a navigation landmark, links, current-page metadata and menu-button semantics through AccessKit. Apply the widget-design workflow, spacing tokens and shared example page/section helpers; the 32px minimum target dimensions and 14px default explicit font size are control/typography decisions rather than spacing tokens.
+
+**Review corrections:** Key automatic level ownership paths by application key rather than position, preserving insert/remove/reorder without weakening owner-relocation checks. Share visible item frames for keyed lists, grids and carousels; prepare item-local runtime geometry only for geometry-dependent content, with scoped IDs, retained renderer resources and window-space popup/accessibility geometry. Permanently intersect targets with their own allocation, removing fully clipped targets from keyboard and accessibility activation without treating scroll-revealable ancestor clipping as permanent. Recover focus within the same keyed path after collapse/expansion or menu dismissal rather than jumping to unrelated controls. Links activate with Enter, not Space; menu buttons retain Space activation. Added regressions for each finding, including nested virtual collections, stale accessibility actions, zero/partial-height constraints and neighboring focusable controls.
+
+**Files Changed:** New `src/widgets/breadcrumb/{mod.rs,model.rs,geometry.rs,widgets.rs}`, `src/render/breadcrumb.rs` and `src/accessibility/breadcrumb.rs`; registration and identity in `src/widget/`, `src/widgets/mod.rs` and `src/lib.rs`; measurement in `src/layout.rs` and `src/render/rich_text.rs`; shared menu, focus, scroll, hit-test and accessibility integration in `src/engine/`, `src/render/{mod.rs,hit_test.rs,select_overlay/collector.rs}` and `src/accessibility/{mod.rs,dropdown_menu.rs}`. Added `tests/breadcrumb_widget_tests.rs`, geometry/raster unit modules and `src/engine/runner/breadcrumb_tests.rs`. Added `examples/widgets/breadcrumb_demo.rs`, example registry/launcher entries and README API/compatibility documentation; updated the exhaustive match in `src/widgets/table_of_contents.rs` and this log.
+
+**Validation:** Resource-intensive commands ran sequentially. Cargo commands used `env CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0`; test commands additionally used `CARGO_PROFILE_TEST_DEBUG=0`. Initial targeted checks (before the review corrections) were:
+
+- `cargo +stable check -p rutter --locked --offline`: passed.
+- `cargo +stable test -p rutter --lib breadcrumb --locked --offline -- --test-threads=1`: **20 passed**, covering allocated widths/padding, 320/800px collapse and restoration, extreme-width stacking, large typography, RTL hit positions, grouped overflow, live scroll anchors/clipping/restoration, accessibility, real memory-runner keyboard/actions/state reconciliation, scroll reveal and raster rendering. Raster coverage includes long mixed-script labels, custom separators, focus, both themes and 1x/1.5x/2x; the default chevron is checked for mirrored paint. Validation errors are model-construction errors rather than field annotations.
+- `cargo +stable test -p rutter --test breadcrumb_widget_tests --locked --offline`: **3 passed** for public model/API validation.
+- `cargo +stable test -p rutter --bin rutter breadcrumb --locked --offline -- --test-threads=1`: **1 passed**, checking the actual demo at 320/800px, 180px viewport height, both themes and both directions.
+- `cargo +stable test -p rutter --lib dropdown_menu --locked --offline -- --test-threads=1`: **72 passed** across shared menu runtime, accessibility, overlay paint/hits, geometry, navigation and identity. These include native-menu geometry tests, not an on-screen native popup acceptance test.
+- `cargo +stable test -p rutter --lib accessibility:: --locked --offline -- --test-threads=1`: **48 passed**; `cargo +stable test -p rutter --lib layout::tests --locked --offline -- --test-threads=1`: **12 passed**. Some dropdown tests overlap these filters; counts are not a unique aggregate.
+- `cargo +stable test -p rutter --doc breadcrumb --locked --offline`: **1 passed**.
+- `cargo +stable test -p rutter --bin rutter widget_examples::tests --locked --offline -- --test-threads=1`: **3 passed**, including the updated example spacing registry.
+- `cargo +stable clippy -p rutter --all-features --all-targets --locked --offline -- -D warnings`: passed after fixing a test-only default-field initializer warning.
+- `cargo +stable fmt -p rutter`, `cargo +stable fmt -p rutter -- --check` and `git diff --check`: passed. Reviewed tracked implementation diffs, new modules/tests/examples and Git status.
+
+Final validation after all review corrections:
+
+- `cargo +stable test -p rutter --locked --offline --all-targets --all-features -- --test-threads=2`: **1,594 passed, zero failed, 44 ignored**, across 28 targets (1,138 library and 456 binary/integration/example tests). Existing opt-in tests remain ignored; no correctness test was newly ignored. Includes the final Breadcrumb runtime/geometry/raster regressions, four public API tests, the responsive demo and shared identity/menu/search/accessibility coverage. Full local output: `tool_2387e1e93001KfrwX7RkseWo9k`.
+- `cargo +stable test -p rutter --locked --offline --all-features --doc -- --test-threads=2`: **334 passed** (332 main-group tests plus two compile-fail tests), including the public Breadcrumb example.
+- `cargo +stable clippy -p rutter --locked --offline --all-targets --all-features -- -D warnings`: passed.
+- `cargo +stable fmt -p rutter -- --check` and `git diff --check`: passed. Reviewed shared runtime/portal/identity changes and documentation; manifest/lockfile and staged diffs remain empty.
+
+**Compatibility / limits:** New public `Widget::Breadcrumb` and `RutterContext::Breadcrumb` enum variants require updates to downstream exhaustive matches; README documents this source-compatibility effect. Explicitly constrained heights can clip content, so stacked paths should retain automatic height or live in a scroll view. Typography is explicit, defaulting to 14 logical pixels independently of theme typography. No new dependencies, version change (still 0.50.0), lockfile/generated-file change or stored-data migration. The `/tmp/opencode/with_xvfb.py` helper and Xvfb binaries were unavailable during implementation; tests above ran directly using memory-runner/software-raster coverage. No Breadcrumb native-window smoke command or manual visual review was run. Live-screen-reader, hardware-GPU, Wayland and non-Linux acceptance were not performed. Software raster and geometry tests do not establish those forms of acceptance. The user's pre-existing `.gitignore` change is preserved. Nothing staged or committed.
+
 ## [2026-11-17T15:47:14-03:00] - Prepare Combined Grid Features and Runtime Fixes Release - 0.50.0
 
 **Context:** Bump the project version and commit features 66/66.1, their shared runtime fixes, tests, example and documentation together at the user's request.

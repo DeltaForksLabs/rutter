@@ -101,6 +101,7 @@ pub enum RutterContext {
     Text(TextContext),
     Counter(CounterContext),
     RichText(OwnedRichTextSpec),
+    Breadcrumb(crate::widgets::breadcrumb::BreadcrumbContext),
     /// Preferred field height, including annotation rows, before constraints.
     Field {
         intrinsic_height: f32,
@@ -457,6 +458,26 @@ impl LayoutBlueprint {
                 style.clone(),
                 RutterContext::RichText(content.to_owned_spec()),
             ),
+            Widget::Breadcrumb {
+                model,
+                options,
+                style,
+                ..
+            } => {
+                let mut style = style.clone();
+                // A flex row may constrain this leaf independently of the window.
+                // Its intrinsic minimum is a stacked path, not unbroken text.
+                if style.min_size.width == Dimension::auto() {
+                    style.min_size.width = Dimension::length(0.0);
+                }
+                Self::leaf_with_context(
+                    Some(widget.resolved_id(path).unwrap()),
+                    style,
+                    RutterContext::Breadcrumb(crate::widgets::breadcrumb::BreadcrumbContext::new(
+                        model, options,
+                    )),
+                )
+            }
             Widget::Button { style, .. }
             | Widget::Checkbox { style, .. }
             | Widget::CheckboxWith { style, .. }
@@ -872,6 +893,7 @@ pub(crate) fn compute_layout_with_renderer(
     size: PhysicalSize<u32>,
     rich_text_renderer: &RichTextRenderer,
 ) {
+    prepare_breadcrumb_metrics(taffy, root, rich_text_renderer);
     let available = Size {
         width: AvailableSpace::Definite(size.width as f32),
         height: AvailableSpace::Definite(size.height as f32),
@@ -883,6 +905,17 @@ pub(crate) fn compute_layout_with_renderer(
                     measure_plain_text(text, known, available, style.direction, rich_text_renderer)
                 }
                 Some(RutterContext::Counter(counter)) => measure_counter(counter, known),
+                Some(RutterContext::Breadcrumb(context)) => {
+                    let width = known.width.unwrap_or_else(|| match available.width {
+                        AvailableSpace::Definite(width) => width.min(context.preferred_width()),
+                        AvailableSpace::MinContent => 32.0,
+                        AvailableSpace::MaxContent => context.preferred_width(),
+                    });
+                    Size {
+                        width,
+                        height: known.height.unwrap_or(context.plan(width).height),
+                    }
+                }
                 Some(RutterContext::Field { intrinsic_height }) => Size {
                     width: known.width.unwrap_or(0.0),
                     height: known.height.unwrap_or(*intrinsic_height),
@@ -898,6 +931,25 @@ pub(crate) fn compute_layout_with_renderer(
             }
         })
         .unwrap();
+}
+
+fn prepare_breadcrumb_metrics(
+    taffy: &mut TaffyTree<RutterContext>,
+    node: NodeId,
+    renderer: &RichTextRenderer,
+) {
+    let direction = match taffy.style(node).map(|style| style.direction) {
+        Ok(Direction::Rtl) => LayoutDirection::Rtl,
+        _ => LayoutDirection::Ltr,
+    };
+    if let Some(RutterContext::Breadcrumb(context)) = taffy.get_node_context_mut(node) {
+        context.measure(renderer, direction);
+    }
+    if let Ok(children) = taffy.children(node) {
+        for child in children {
+            prepare_breadcrumb_metrics(taffy, child, renderer);
+        }
+    }
 }
 
 fn measure_counter(counter: &CounterContext, known: Size<Option<f32>>) -> Size<f32> {

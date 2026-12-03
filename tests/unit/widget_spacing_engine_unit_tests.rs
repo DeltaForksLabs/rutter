@@ -75,6 +75,7 @@ fn retained_input_viewports_exclude_annotations_and_match_narrow_painted_content
                     RuntimeMetadataSources {
                         input_states: &HashMap::new(),
                         taffy: &taffy,
+                        renderer: &crate::render::RichTextRenderer::default(),
                     },
                     &widget,
                     Some(root),

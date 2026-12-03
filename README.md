@@ -108,7 +108,18 @@ The framework is still evolving, but it already includes a broad set of widgets,
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.50.0.** Keyed interactive grids support labeled sections
+**Current version: 0.51.0.** The built-in [Breadcrumb](#breadcrumb) supports
+custom separators, grouped ancestors, responsive middle collapse based on its
+allocated width, and RTL. Painting, keyboard focus, pointer targets, scroll
+reveal, shared dropdown popups and AccessKit semantics use the same path geometry,
+including inside keyed virtual lists, grids and carousels. Run
+`cargo run -- breadcrumb` or `cargo run -- breadcrumb_rtl` for the examples.
+
+**Source compatibility:** Exhaustive matches must handle the new public
+`Widget::Breadcrumb` and `RutterContext::Breadcrumb` variants. No new dependencies
+or stored-data migration are required.
+
+**Version 0.50.0** added labeled sections to keyed interactive grids
 through `GridSection`, `GridSections` and `KeyedVirtualItems::with_grid_sections`,
 plus controlled multiselection through `with_selection` and captured
 `with_selection_with`. Section-aware painting, hits, navigation, scrolling and
@@ -1555,6 +1566,69 @@ let files = Widget::virtual_list_with_selection(
     Style::default(),
 );
 ```
+
+### Breadcrumb
+
+`Widget::breadcrumb` is a built-in, responsive navigation landmark. A
+`BreadcrumbModel` validates nonzero unique level keys and exactly one terminal
+current page. Ancestors dispatch application messages; intermediate groups reuse
+the full `DropdownMenuEntry` command/submenu API and native popup routing.
+
+```rust
+use rutter::{BreadcrumbItem as Item, BreadcrumbModel, BreadcrumbOptions,
+    BreadcrumbSeparator, DropdownMenuEntry, Widget};
+use taffy::prelude::Style;
+
+let path = BreadcrumbModel::new(vec![
+    Item::link(1, "Home", 1_u8),
+    Item::group(2, "Projects", vec![
+        DropdownMenuEntry::item("Design system", 2),
+        DropdownMenuEntry::item("Documentation", 3),
+    ]),
+    Item::current(3, "Breadcrumb"),
+]).unwrap();
+let options = BreadcrumbOptions::default()
+    .with_separator(BreadcrumbSeparator::Text { text: "/", rtl_text: None })
+    .with_labels("Location", "More ancestors");
+let breadcrumb = Widget::breadcrumb(path, options, Style::default()).with_id(930);
+```
+
+The default separator is a chevron. RTL follows `AppLogic::locale()`, mirrors the
+path and default chevron, and shapes labels with the same paragraph metrics used
+for layout. Text separators can supply separate RTL text. `with_font_size`
+validates an explicit logical-pixel size (14 by default), independent of theme
+font changes. Separators are decorative and omitted from accessibility.
+
+Collapse uses the **actual allocated content-box width**, including constraints
+from a narrow parent inside a wider window. The root and current page remain
+visible, nearby ancestors are retained first, and a keyed overflow trigger opens
+the hidden contiguous range. Hidden groups remain submenus. Long endpoint labels
+ellipsize while preserving their full accessible names. When even the minimum
+remaining targets cannot fit horizontally, they stack and report their full
+intrinsic height; allow automatic height or place the document in a scroll view.
+Explicitly bounded heights constrain painting as with other controls. Targets
+fully clipped by that local allocation are omitted from focus, activation and
+accessibility; ancestor scrolling can still reveal offscreen targets.
+
+Tab/Shift+Tab traverses only visible enabled ancestors and triggers in logical
+path order. Enter activates links; dropdown triggers also accept Space. Menu
+arrows, Home/End, typeahead and Escape use
+the shared dropdown behavior, including RTL submenu direction and scroll reveal.
+AccessKit exposes `Navigation`, ancestor `Link` nodes, a non-interactive current
+page with `aria-current=page`, and menu buttons with expanded/controls metadata.
+Disabled paths preserve their names and reject input. Rebuild the model after a
+navigation message to publish the new path; keys identify levels, not positions.
+Changing collapsed membership closes stale open menus, while message-only updates
+use the latest application message. Responsive focus stays within the same path,
+moving to its overflow or a nearby visible ancestor when necessary. Keyed virtual
+lists, grids and carousels use their live item allocations and window-space popup
+anchors rather than the outer window width.
+
+Run `cargo run -- breadcrumb` or `cargo run -- breadcrumb_rtl` for controlled,
+custom-separator, grouped, locally constrained and disabled demonstrations.
+
+**Source compatibility:** `Widget::Breadcrumb` and `RutterContext::Breadcrumb`
+are new public enum variants; downstream exhaustive matches must include them.
 
 ### DropdownMenu
 

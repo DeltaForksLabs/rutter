@@ -5,6 +5,7 @@
 // Rutter Framework — engine/mod.rs
 // ============================================================
 
+mod breadcrumb_runtime;
 pub mod cursor;
 mod dropdown_menu_runtime;
 pub mod gpu;
@@ -72,9 +73,6 @@ use crate::render::hit_test::{
 };
 #[cfg(test)]
 use crate::render::select_overlay::collector::collect_open_search_overlays;
-use crate::render::select_overlay::collector::{
-    collect_dropdown_triggers, collect_open_dropdown_overlays,
-};
 use crate::render::text::TextBufferCache;
 use crate::render::{ImageRenderCache, draw_widgets_with_cache_and_custom_state};
 use crate::theme::Theme;
@@ -364,6 +362,7 @@ fn collect_overlay_focus_scope<Msg>(
 fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path: &mut Vec<usize>) {
     match widget {
         Widget::Disabled { .. } => {}
+        Widget::Breadcrumb { .. } => out.push(widget.resolved_id(path).unwrap()),
         Widget::Button { .. }
         | Widget::ButtonContent { .. }
         | Widget::Checkbox { .. }
@@ -495,6 +494,20 @@ fn collect_table_of_contents_focus_order<Msg>(
             out.push(focus_id);
         }
     }
+}
+
+fn expand_breadcrumb_focus_order<Msg: Clone>(caches: &mut WidgetRuntimeCaches<Msg>) {
+    caches.focus_order = caches
+        .focus_order
+        .iter()
+        .flat_map(|id| {
+            caches
+                .breadcrumb_focus
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| vec![*id])
+        })
+        .collect();
 }
 
 // Every owned model copy, including clones retained by the scratch cache, is
@@ -843,6 +856,9 @@ struct WidgetRuntimeCaches<Msg: Clone> {
     viewport_geometry: scroll_runtime::ViewportGeometry,
     input_order: Vec<u64>,
     focus_order: Vec<u64>,
+    breadcrumb_focus: HashMap<u64, Vec<u64>>,
+    breadcrumb_owners: HashMap<u64, breadcrumb_runtime::BreadcrumbRuntime>,
+    breadcrumb_links: HashSet<u64>,
     inputs: HashMap<u64, InputRuntime<Msg>>,
     disabled_input_presentations: HashMap<u64, DisabledInputPresentation>,
     buttons: HashMap<u64, Msg>,
@@ -885,6 +901,7 @@ struct RuntimeMetadataTraversal {
 struct RuntimeMetadataSources<'a> {
     input_states: &'a HashMap<u64, crate::input_state::InputWidgetState>,
     taffy: &'a TaffyTree<RutterContext>,
+    renderer: &'a crate::render::RichTextRenderer,
 }
 
 impl<Msg: Clone> Default for WidgetRuntimeCaches<Msg> {
@@ -893,6 +910,9 @@ impl<Msg: Clone> Default for WidgetRuntimeCaches<Msg> {
             viewport_geometry: scroll_runtime::ViewportGeometry::default(),
             input_order: Vec::new(),
             focus_order: Vec::new(),
+            breadcrumb_focus: HashMap::new(),
+            breadcrumb_owners: HashMap::new(),
+            breadcrumb_links: HashSet::new(),
             inputs: HashMap::new(),
             disabled_input_presentations: HashMap::new(),
             buttons: HashMap::new(),
@@ -947,6 +967,9 @@ impl<Msg: Clone> WidgetRuntimeCaches<Msg> {
         self.viewport_geometry = scroll_runtime::ViewportGeometry::default();
         self.input_order.clear();
         self.focus_order.clear();
+        self.breadcrumb_focus.clear();
+        self.breadcrumb_owners.clear();
+        self.breadcrumb_links.clear();
         self.inputs.clear();
         self.disabled_input_presentations.clear();
         self.buttons.clear();
@@ -2711,12 +2734,13 @@ impl<A: AppLogic> RutterEngine<A> {
             RuntimeMetadataSources {
                 input_states: &self.input_states,
                 taffy: &self.taffy,
+                renderer: self.image_cache.rich_text_renderer(),
             },
             &widget_tree,
             Some(root),
             theme.spacing,
         )?;
-        let revealed_scrolls = scroll_runtime::reconcile(
+        let mut revealed_scrolls = scroll_runtime::reconcile(
             &widget_tree,
             (&self.taffy, root, self.image_cache.rich_text_renderer()),
             &mut self.widget_states,
@@ -2739,22 +2763,28 @@ impl<A: AppLogic> RutterEngine<A> {
             &mut self.runtime_cache_scratch.focus_order,
             &mut Vec::new(),
         );
-        self.runtime_cache_scratch.visible_dropdown_triggers = collect_dropdown_triggers(
+        expand_breadcrumb_focus_order(&mut self.runtime_cache_scratch);
+        let popup_resources =
+            crate::render::RichTextResources::new(Some(self.image_cache.rich_text_renderer()));
+        self.runtime_cache_scratch.visible_dropdown_triggers =
+            crate::render::select_overlay::collector::collect_dropdown_triggers_with_resources(
+                &widget_tree,
+                &self.taffy,
+                root,
+                &self.widget_states,
+                (logical.width as f32, logical.height as f32),
+                &popup_resources,
+            )
+            .into_iter()
+            .map(|trigger| trigger.id)
+            .collect();
+        self.runtime_cache_scratch.visible_dropdown_menus = crate::render::select_overlay::collector::collect_open_dropdown_overlays_with_resources(
             &widget_tree,
             &self.taffy,
             root,
             &self.widget_states,
             (logical.width as f32, logical.height as f32),
-        )
-        .into_iter()
-        .map(|trigger| trigger.id)
-        .collect();
-        self.runtime_cache_scratch.visible_dropdown_menus = collect_open_dropdown_overlays(
-            &widget_tree,
-            &self.taffy,
-            root,
-            &self.widget_states,
-            (logical.width as f32, logical.height as f32),
+            &popup_resources,
         )
         .into_iter()
         .map(|overlay| overlay.id)
@@ -2783,7 +2813,27 @@ impl<A: AppLogic> RutterEngine<A> {
             && self
                 .focused_widget_id
                 .is_none_or(|id| !runtime_focus_is_live(&self.runtime_cache_scratch, id));
-        if focus_outside_overlay
+        let breadcrumb_focus = breadcrumb_runtime::replacement_focus(
+            &self.runtime_caches,
+            &self.runtime_cache_scratch,
+            self.focused_widget_id,
+            &suppressed_dropdowns
+                .union(&changed_dropdowns)
+                .copied()
+                .collect(),
+        );
+        if !focus_outside_overlay && let Some(focus) = breadcrumb_focus {
+            self.focused_widget_id = Some(focus);
+            revealed_scrolls.extend(scroll_runtime::reconcile(
+                &widget_tree,
+                (&self.taffy, root, self.image_cache.rich_text_renderer()),
+                &mut self.widget_states,
+                &mut self.runtime_cache_scratch.viewport_geometry,
+                (logical.width as f32, logical.height as f32),
+                Some(focus),
+                true,
+            ));
+        } else if focus_outside_overlay
             || focus_belongs_to_dropdowns(
                 &self.runtime_caches,
                 self.focused_widget_id,
@@ -3322,6 +3372,75 @@ impl<A: AppLogic> RutterEngine<A> {
                     "dropdown menus",
                 )?;
             }
+            Widget::Breadcrumb { model, .. } => {
+                use crate::widgets::breadcrumb::geometry::{
+                    BreadcrumbTarget, plan_for_node, target_entries, target_id,
+                };
+                let owner = widget.resolved_id(path).unwrap();
+                let mut focus = Vec::new();
+                if let Some(plan) = traversal
+                    .node
+                    .and_then(|node| plan_for_node(sources.taffy, node))
+                {
+                    runtime_caches.breadcrumb_owners.insert(
+                        owner,
+                        breadcrumb_runtime::BreadcrumbRuntime {
+                            levels: model
+                                .items()
+                                .iter()
+                                .map(|item| crate::widgets::breadcrumb::item_id(owner, item.key()))
+                                .collect(),
+                            hidden: plan
+                                .hidden
+                                .clone()
+                                .map(|index| {
+                                    crate::widgets::breadcrumb::item_id(
+                                        owner,
+                                        model.items()[index].key(),
+                                    )
+                                })
+                                .collect(),
+                        },
+                    );
+                    for slot in &plan.slots {
+                        let id = target_id(owner, model, slot.target);
+                        if let Some(entries) = target_entries(model, &plan, slot.target) {
+                            let runtime = DropdownMenuRuntime::from_trigger(id, entries);
+                            runtime.validate_entry_identities(id)?;
+                            for (focus_id, item) in runtime.item_focus_entries(id) {
+                                insert_runtime_entry(
+                                    &mut runtime_caches.dropdown_menu_items,
+                                    focus_id,
+                                    item,
+                                    "breadcrumb menu items",
+                                )?;
+                            }
+                            insert_runtime_entry(
+                                &mut runtime_caches.dropdown_menus,
+                                id,
+                                runtime,
+                                "breadcrumb menus",
+                            )?;
+                            widget_states
+                                .entry(id)
+                                .or_insert_with(|| WidgetState::DropdownMenu(Default::default()));
+                            focus.push(id);
+                        } else if let BreadcrumbTarget::Item(index) = slot.target
+                            && let Some(message) = model.items()[index].message()
+                        {
+                            insert_runtime_entry(
+                                &mut runtime_caches.buttons,
+                                id,
+                                message.clone(),
+                                "breadcrumb links",
+                            )?;
+                            runtime_caches.breadcrumb_links.insert(id);
+                            focus.push(id);
+                        }
+                    }
+                }
+                runtime_caches.breadcrumb_focus.insert(owner, focus);
+            }
             Widget::Accordion { on_toggle, .. } => {
                 insert_runtime_entry(
                     &mut runtime_caches.accordions,
@@ -3780,41 +3899,29 @@ impl<A: AppLogic> RutterEngine<A> {
                     path.pop();
                 }
             }
-            Widget::InteractiveVirtualListContent {
-                items, item_height, ..
-            }
-            | Widget::InteractiveVirtualListContentWith {
-                items, item_height, ..
-            } => {
-                let id = widget.resolved_id(path).unwrap();
-                let indices =
-                    interactive_list_visible_indices(widget_states, id, *item_height, items.len());
-                Self::sync_interactive_virtual_item_metadata(
-                    runtime_caches,
-                    widget_states,
-                    selection_states,
-                    sources,
-                    (items, indices),
-                    traversal.disabled,
-                    path,
-                )?;
-            }
-            Widget::InteractiveVirtualGridContent {
-                items,
-                item_height,
-                columns,
-                ..
-            }
-            | Widget::InteractiveVirtualGridContentWith {
-                items,
-                item_height,
-                columns,
-                ..
-            } => {
-                let id = widget.resolved_id(path).unwrap();
+            Widget::InteractiveVirtualListContent { .. }
+            | Widget::InteractiveVirtualListContentWith { .. }
+            | Widget::InteractiveVirtualGridContent { .. }
+            | Widget::InteractiveVirtualGridContentWith { .. }
+            | Widget::InteractiveCarouselView { .. }
+            | Widget::InteractiveCarouselViewWith { .. } => {
                 // Disabled grids still need presentation geometry after filtering
                 // or reflow, even though they register no interaction callbacks.
-                if traversal.disabled {
+                if traversal.disabled
+                    && let Widget::InteractiveVirtualGridContent {
+                        items,
+                        item_height,
+                        columns,
+                        ..
+                    }
+                    | Widget::InteractiveVirtualGridContentWith {
+                        items,
+                        item_height,
+                        columns,
+                        ..
+                    } = widget
+                {
+                    let id = widget.resolved_id(path).unwrap();
                     sync_virtual_grid_viewport(widget_states, id, layout);
                     if let Some(state) = widget_states
                         .get_mut(&id)
@@ -3823,48 +3930,13 @@ impl<A: AppLogic> RutterEngine<A> {
                         items.grid_geometry(*columns, *item_height).clamp(state);
                     }
                 }
-                let indices = interactive_grid_visible_indices(
-                    widget_states,
-                    id,
-                    *item_height,
-                    items,
-                    *columns,
-                );
                 Self::sync_interactive_virtual_item_metadata(
                     runtime_caches,
                     widget_states,
                     selection_states,
                     sources,
-                    (items, indices),
-                    traversal.disabled,
-                    path,
-                )?;
-            }
-            Widget::InteractiveCarouselView { items, config, .. }
-            | Widget::InteractiveCarouselViewWith { items, config, .. } => {
-                let id = widget.resolved_id(path).unwrap();
-                let direction = traversal
-                    .node
-                    .and_then(|node| sources.taffy.style(node).ok())
-                    .map(|style| match style.direction {
-                        Direction::Rtl => crate::i18n::LayoutDirection::Rtl,
-                        Direction::Ltr => crate::i18n::LayoutDirection::Ltr,
-                    })
-                    .unwrap_or_default();
-                let indices = interactive_carousel_visible_indices(
-                    widget_states,
-                    id,
-                    config,
-                    items.len(),
-                    direction,
-                );
-                Self::sync_interactive_virtual_item_metadata(
-                    runtime_caches,
-                    widget_states,
-                    selection_states,
-                    sources,
-                    (items, indices),
-                    traversal.disabled,
+                    widget,
+                    traversal,
                     path,
                 )?;
             }
@@ -4022,30 +4094,76 @@ impl<A: AppLogic> RutterEngine<A> {
         widget_states: &mut HashMap<u64, WidgetState>,
         selection_states: &mut HashMap<u64, VirtualMultiSelectionState>,
         sources: RuntimeMetadataSources<'_>,
-        visible_items: (&KeyedVirtualItems<'_, Msg>, impl IntoIterator<Item = usize>),
-        disabled: bool,
+        widget: &Widget<'_, Msg>,
+        traversal: RuntimeMetadataTraversal,
         path: &mut Vec<usize>,
     ) -> Result<(), WidgetIdError> {
-        let (items, indices) = visible_items;
-        for index in indices {
+        let layout = traversal
+            .node
+            .and_then(|node| sources.taffy.layout(node).ok());
+        let size = layout.map_or((260.0, 240.0), |layout| {
+            (layout.size.width, layout.size.height)
+        });
+        let direction = traversal
+            .node
+            .and_then(|node| sources.taffy.style(node).ok())
+            .map_or(crate::LayoutDirection::default(), |style| {
+                match style.direction {
+                    Direction::Rtl => crate::LayoutDirection::Rtl,
+                    Direction::Ltr => crate::LayoutDirection::Ltr,
+                }
+            });
+        let Some((items, frames)) = crate::render::virtual_items::visible_item_frames(
+            widget,
+            widget.resolved_id(path).unwrap(),
+            size,
+            widget_states,
+            direction,
+        ) else {
+            return Ok(());
+        };
+        for (index, frame) in frames {
             let Some(key) = items.key_at(index) else {
                 continue;
             };
             let Some(item) = items.build_item(index) else {
                 continue;
             };
+            let mut item_tree = TaffyTree::new();
+            let node = if breadcrumb_runtime::needs_item_layout(&item) {
+                let root = crate::layout::build_layout_tree(&mut item_tree, &item, direction);
+                crate::layout::compute_layout_with_renderer(
+                    &mut item_tree,
+                    root,
+                    crate::render::hit_test::virtual_item_physical_size((
+                        frame.width(),
+                        frame.height(),
+                    )),
+                    sources.renderer,
+                );
+                Some(root)
+            } else {
+                None
+            };
             push_interactive_virtual_item_path(path, key);
             let result = Self::sync_runtime_metadata_impl(
                 runtime_caches,
                 widget_states,
                 selection_states,
-                sources,
+                RuntimeMetadataSources {
+                    taffy: if node.is_some() {
+                        &item_tree
+                    } else {
+                        sources.taffy
+                    },
+                    ..sources
+                },
                 &item,
                 RuntimeMetadataTraversal {
-                    node: None,
+                    node,
                     abs: Point::new(0.0, 0.0),
                     spacing: 8.0,
-                    disabled,
+                    disabled: traversal.disabled,
                 },
                 path,
             );
@@ -4163,6 +4281,7 @@ impl<A: AppLogic> RutterEngine<A> {
     ) {
         runtime_caches.clear();
         let mut selection_states = HashMap::new();
+        let renderer = crate::render::RichTextRenderer::default();
         Self::sync_runtime_metadata(
             runtime_caches,
             widget_states,
@@ -4170,6 +4289,7 @@ impl<A: AppLogic> RutterEngine<A> {
             RuntimeMetadataSources {
                 input_states,
                 taffy,
+                renderer: &renderer,
             },
             widget,
             Some(root),

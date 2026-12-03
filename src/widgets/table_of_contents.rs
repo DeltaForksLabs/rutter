@@ -443,6 +443,7 @@ fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<Table
         | Widget::TabBarWith { .. }
         | Widget::Toast { .. }
         | Widget::DropdownMenu { .. }
+        | Widget::Breadcrumb { .. }
         | Widget::CarouselView { .. }
         | Widget::CarouselViewWith { .. }
         | Widget::InteractiveCarouselViewWith { .. }

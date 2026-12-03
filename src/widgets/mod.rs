@@ -3,6 +3,7 @@
 
 //! Focused widget families that own their models, behavior, and composition.
 
+pub mod breadcrumb;
 pub mod calendar;
 pub mod carousel;
 pub mod color_picker;

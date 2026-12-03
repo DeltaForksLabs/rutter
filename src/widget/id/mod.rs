@@ -304,6 +304,43 @@ impl WidgetIdVisitor {
                 self.register_dialog(widget, DialogAction::Cancel, origin)
             }
             Widget::DropdownMenu { .. } => self.register_dropdown_menu(widget, origin),
+            Widget::Breadcrumb { model, .. } => {
+                let owner = widget.resolved_id(&self.path).unwrap();
+                for item in model.items() {
+                    // Keep the ancestor widget path, but identify the level by
+                    // key: inserting siblings must not look like owner relocation.
+                    let key = item.key();
+                    let id = crate::widgets::breadcrumb::item_id(owner, item.key());
+                    self.insert_subwidget(
+                        id,
+                        WidgetIdTag::BreadcrumbItem,
+                        "BreadcrumbItem",
+                        &[
+                            (key & 0xffff) as usize,
+                            ((key >> 16) & 0xffff) as usize,
+                            ((key >> 32) & 0xffff) as usize,
+                            ((key >> 48) & 0xffff) as usize,
+                        ],
+                        origin,
+                    )?;
+                    if let Some(entries) = item.entries() {
+                        self.register_breadcrumb_menu(id, entries, origin)?;
+                    }
+                }
+                let id = crate::widgets::breadcrumb::overflow_id(owner);
+                self.insert_subwidget(
+                    id,
+                    WidgetIdTag::BreadcrumbOverflow,
+                    "BreadcrumbOverflow",
+                    &[],
+                    origin,
+                )?;
+                self.register_breadcrumb_menu(
+                    id,
+                    model.ancestors().get(1..).unwrap_or_default(),
+                    origin,
+                )
+            }
             Widget::SearchBar {
                 suggestions: Some(_),
                 ..
@@ -359,6 +396,45 @@ impl WidgetIdVisitor {
         for index in 0..count {
             if let Some(value) = widget.tab_focus_id(&self.path, index) {
                 self.insert_subwidget(value, WidgetIdTag::Tab, "Tab", &[index], origin)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn register_breadcrumb_menu<Msg>(
+        &mut self,
+        trigger: u64,
+        entries: &[crate::DropdownMenuEntry<'_, Msg>],
+        origin: WidgetIdOrigin,
+    ) -> WidgetIdResult {
+        use crate::widgets::{breadcrumb, dropdown_menu::flatten_entry_paths};
+        self.insert_subwidget(
+            breadcrumb::menu_popup_id(trigger, &[]),
+            WidgetIdTag::DropdownMenuPopup,
+            "BreadcrumbMenuPopup",
+            &[],
+            origin,
+        )?;
+        for path in flatten_entry_paths(entries) {
+            let entry = entry_at_path(entries, &path).unwrap();
+            if !entry.is_focusable() {
+                continue;
+            }
+            self.insert_subwidget(
+                breadcrumb::menu_item_id(trigger, &path),
+                WidgetIdTag::DropdownMenuItem,
+                "BreadcrumbMenuItem",
+                &path,
+                origin,
+            )?;
+            if entry.kind() == DropdownMenuEntryKind::Submenu {
+                self.insert_subwidget(
+                    breadcrumb::menu_popup_id(trigger, &path),
+                    WidgetIdTag::DropdownMenuPopup,
+                    "BreadcrumbMenuPopup",
+                    &path,
+                    origin,
+                )?;
             }
         }
         Ok(())

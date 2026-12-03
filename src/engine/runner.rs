@@ -51,13 +51,16 @@ use crate::render::search_overlay::{
     SearchOverlayHit, SearchOverlayHitInput, hit_test_search_overlay,
 };
 use crate::render::select_overlay::collector::{
-    collect_open_dropdown_overlays, collect_open_select_overlays,
+    collect_open_dropdown_overlays_with_resources as collect_open_dropdown_overlays,
+    collect_open_select_overlays,
 };
 use crate::render::select_overlay::hit_test_select_overlay;
 use crate::text_controls::{TextControlNormalizer, TextControlPolicy};
 use crate::widget::{CustomPoint, CustomPointerEvent, CustomSize};
 
 mod accessibility_actions;
+#[cfg(test)]
+mod breadcrumb_tests;
 #[cfg(test)]
 mod captured_composed_tests;
 #[cfg(test)]
@@ -1015,6 +1018,9 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                                 self.engine.last_root_node,
                                 &self.engine.widget_states,
                                 viewport_size,
+                                &crate::render::RichTextResources::new(Some(
+                                    self.engine.image_cache.rich_text_renderer(),
+                                )),
                             );
                             hit_test_dropdown_menu_overlay(
                                 &overlays,
@@ -2595,6 +2601,8 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
 
         if let Some(msg) = self.engine.runtime_caches.buttons.get(&fid).cloned()
             && is_activation_key(key)
+            && (!self.engine.runtime_caches.breadcrumb_links.contains(&fid)
+                || matches!(key, Key::Named(NamedKey::Enter)))
         {
             A::update(&mut self.engine.app_state, msg, &mut self.engine.clipboard);
             self.engine.layout_dirty = true;

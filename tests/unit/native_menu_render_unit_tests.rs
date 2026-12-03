@@ -135,7 +135,7 @@ impl<'a> NativeMenuRaster<'a> {
                 },
                 menu.anchor.bottom + 4.0,
             ),
-            menu.entries,
+            &menu.entries,
             &menu.state,
             self.direction,
             &crate::widgets::dropdown_menu::estimate_level_width,

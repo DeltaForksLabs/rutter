@@ -13,10 +13,10 @@ fn viewport() -> (f32, f32) {
 fn overlay<'a>(
     entries: &'a [DropdownMenuEntry<'a, NonClone>],
     state: DropdownMenuState,
-) -> DropdownOverlay<'a, NonClone> {
+) -> DropdownOverlay<'a> {
     DropdownOverlay {
         id: 42,
-        entries,
+        entries: crate::widgets::dropdown_menu::display_entries(entries),
         anchor: SkiaRect::from_xywh(20.0, 20.0, 100.0, 32.0),
         visible_anchor: SkiaRect::from_xywh(20.0, 20.0, 100.0, 32.0),
         state,

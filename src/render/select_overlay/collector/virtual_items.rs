@@ -1,15 +1,14 @@
-//! Search popups portal out of visible keyed items into the actual window viewport.
+//! Popups portal out of visible keyed items into the actual window viewport.
 use super::{SelectOverlayCollector, intersect_optional, rects_overlap};
-use crate::layout::{SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
+use crate::layout::{build_layout_tree, compute_layout_with_renderer};
 use crate::render::RichTextRenderer;
-use crate::render::hit_test::{interactive_carousel_card_rect, virtual_item_physical_size};
+use crate::render::hit_test::virtual_item_physical_size;
 use crate::widget::{KeyedVirtualItems, Widget, push_interactive_virtual_item_path};
-use crate::widgets::carousel::geometry::carousel_item_frames;
 use skia_safe::{Point, Rect};
 use taffy::prelude::{NodeId, TaffyTree};
 
 impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget, 'entry, Msg> {
-    pub(super) fn visit_virtual_searches(
+    pub(super) fn visit_virtual_popups(
         &mut self,
         widget: &Widget<'entry, Msg>,
         node: NodeId,
@@ -23,90 +22,22 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         if clip.is_some_and(|clip| clip.is_empty()) {
             return;
         }
-        // Match scroll_runtime::GeometryPass::virtual_collection and native item
-        // painting: current scroll, grid gutters, and RTL carousel card allocations.
-        let (items, frames): (_, Vec<_>) = match widget {
-            Widget::InteractiveVirtualListContent {
-                items, item_height, ..
-            }
-            | Widget::InteractiveVirtualListContentWith {
-                items, item_height, ..
-            } => {
-                let Some(state) = self.widget_states.get(&id).and_then(|s| s.as_vlist()) else {
-                    return;
-                };
-                let (first, last) = state.visible_range(*item_height, items.len());
-                let frames = (first..last)
-                    .map(|index| {
-                        (
-                            index,
-                            Rect::from_xywh(
-                                absolute.x,
-                                absolute.y + index as f32 * item_height - state.scroll_y,
-                                (size.0 - SCROLLBAR_W - 4.0).max(0.0),
-                                *item_height,
-                            ),
-                        )
-                    })
-                    .collect();
-                (items, frames)
-            }
-            Widget::InteractiveVirtualGridContent {
-                items,
-                item_height,
-                columns,
-                ..
-            }
-            | Widget::InteractiveVirtualGridContentWith {
-                items,
-                item_height,
-                columns,
-                ..
-            } => {
-                let Some(state) = self.widget_states.get(&id).and_then(|s| s.as_vgrid()) else {
-                    return;
-                };
-                let geometry = items.grid_geometry(*columns, *item_height);
-                let frames = geometry
-                    .visible_items(state.scroll_y, state.viewport_h)
-                    .into_iter()
-                    .map(|index| {
-                        (
-                            index,
-                            geometry
-                                .item_rect(index, size.0, state.scroll_y)
-                                .with_offset((absolute.x, absolute.y)),
-                        )
-                    })
-                    .collect();
-                (items, frames)
-            }
-            Widget::InteractiveCarouselView { items, config, .. }
-            | Widget::InteractiveCarouselViewWith { items, config, .. } => {
-                let Some(state) = self.widget_states.get(&id).and_then(|s| s.as_carousel()) else {
-                    return;
-                };
-                let frames =
-                    carousel_item_frames(config, state.position, size.0, items.len(), direction)
-                        .into_iter()
-                        .map(|item| {
-                            (
-                                item.index,
-                                interactive_carousel_card_rect(item, size.1)
-                                    .with_offset((absolute.x, absolute.y)),
-                            )
-                        })
-                        .collect();
-                (items, frames)
-            }
-            _ => return,
+        let Some((items, frames)) = crate::render::virtual_items::visible_item_frames(
+            widget,
+            id,
+            size,
+            self.widget_states,
+            direction,
+        ) else {
+            return;
         };
         let resources = self
             .search_resources
-            .expect("search traversal has operation resources");
+            .expect("virtual popup traversal has operation resources");
         for (index, frame) in frames {
+            let frame = frame.with_offset(absolute);
             if clip.is_none_or(|clip| rects_overlap(frame, clip)) {
-                self.visit_virtual_search_item(
+                self.visit_virtual_popup_item(
                     items,
                     index,
                     frame,
@@ -118,7 +49,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         }
     }
 
-    fn visit_virtual_search_item(
+    fn visit_virtual_popup_item(
         &mut self,
         items: &KeyedVirtualItems<'entry, Msg>,
         index: usize,
@@ -141,13 +72,14 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             virtual_item_physical_size((frame.width(), frame.height())),
             renderer,
         );
-        // The reconstructed widget/tree are temporary; SearchOverlay borrows only
-        // the application's source strings, never the widget or its callbacks.
+        // Reconstructed widgets/trees are temporary. Popup display structure owns
+        // its entries and borrows only application strings, never item callbacks.
         // Keep global ownership/order so a local blocker cannot expose a popup
         // behind a later full-tree modal/popover (or create a second root owner).
         let mut child = SelectOverlayCollector::new(&tree, self.widget_states, self.viewport);
         child.search_context = self.search_context;
         child.search_resources = self.search_resources;
+        child.collect_dropdowns = self.collect_dropdowns;
         child.path = self.path.clone();
         push_interactive_virtual_item_path(&mut child.path, key);
         child.clip = intersect_optional(clip, frame);
@@ -158,5 +90,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         self.top_owner = child.top_owner;
         self.next_order = child.next_order;
         self.searches.append(&mut child.searches);
+        self.dropdowns.append(&mut child.dropdowns);
+        self.dropdown_triggers.append(&mut child.dropdown_triggers);
     }
 }

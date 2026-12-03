@@ -23,7 +23,7 @@ use crate::engine::run_error::RutterRunError;
 use crate::engine::validate_runtime_reconstruction;
 use crate::render::NativeMenuKind;
 use crate::render::collect_open_context_menus;
-use crate::render::select_overlay::collector::collect_open_dropdown_overlays;
+use crate::render::select_overlay::collector::collect_open_dropdown_overlays_with_resources as collect_open_dropdown_overlays;
 use crate::widgets::dropdown_menu::{
     DropdownMenuSurface, build_native_menu_surfaces, resolve_native_menu_surfaces,
 };
@@ -199,6 +199,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             self.engine.last_root_node,
             &self.engine.widget_states,
             viewport,
+            &crate::render::RichTextResources::new(Some(
+                self.engine.image_cache.rich_text_renderer(),
+            )),
         );
         let Some(dropdown) = dropdowns.last() else {
             return Ok(NativeMenuRequest::Closed);
@@ -212,7 +215,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         );
         let surfaces = build_native_menu_surfaces(
             origin,
-            dropdown.entries,
+            &dropdown.entries,
             &dropdown.state,
             A::locale().direction(),
             &crate::widgets::dropdown_menu::estimate_level_width,
@@ -669,6 +672,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                     self.engine.last_root_node,
                     &self.engine.widget_states,
                     (size.width, size.height),
+                    &crate::render::RichTextResources::new(Some(
+                        self.engine.image_cache.rich_text_renderer(),
+                    )),
                 );
                 overlays.iter().find(|menu| menu.id == id).and_then(|menu| {
                     crate::render::dropdown_menu_overlay::entry_hit(menu, surface, point)
@@ -732,11 +738,14 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                     self.engine.last_root_node,
                     &self.engine.widget_states,
                     viewport,
+                    &crate::render::RichTextResources::new(Some(
+                        self.engine.image_cache.rich_text_renderer(),
+                    )),
                 );
                 menus.iter().find(|menu| menu.id == id).map(|menu| {
                     crate::widgets::dropdown_menu::build_open_menu_surfaces(
                         menu.anchor,
-                        menu.entries,
+                        &menu.entries,
                         &menu.state,
                         Rect::from_xywh(0.0, 0.0, viewport.0, viewport.1),
                         A::locale().direction(),

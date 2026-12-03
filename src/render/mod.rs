@@ -5,6 +5,7 @@
 // Rutter Framework — render/mod.rs
 // ============================================================
 
+mod breadcrumb;
 pub(crate) mod clock;
 pub(crate) mod context_menu_overlay;
 mod control_icons;
@@ -29,6 +30,7 @@ mod table;
 mod table_of_contents;
 pub mod text;
 mod text_cache;
+pub(crate) mod virtual_items;
 
 #[cfg(test)]
 #[path = "../../tests/unit/native_menu_render_unit_tests.rs"]
@@ -456,6 +458,7 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
         scale,
         node_layout_direction(taffy, node),
         native_menu,
+        image_cache.rich_text_renderer(),
     );
     draw_toast_overlays(canvas, widget, widget_states, font_cache, theme, scale);
     if let Some(context_font) = context_font.as_ref() {
@@ -1175,8 +1178,13 @@ pub(crate) fn draw_native_menu_with_surfaces<Msg>(
     canvas.translate((-origin.x, -origin.y));
     match menu {
         NativeMenuKind::Dropdown(id) => {
-            let overlays = select_overlay::collector::collect_open_dropdown_overlays(
-                widget, taffy, root, states, viewport,
+            let overlays = select_overlay::collector::collect_open_dropdown_overlays_with_resources(
+                widget,
+                taffy,
+                root,
+                states,
+                viewport,
+                &RichTextResources::new(Some(image_cache.rich_text_renderer())),
             );
             dropdown_menu_overlay::draw_native_dropdown(
                 canvas, &overlays, id, viewport, mouse, fonts, theme, direction, surfaces,
@@ -2005,6 +2013,26 @@ fn draw_widgets_impl<'w, Msg>(
                 theme,
                 node_layout_direction(taffy, node),
             );
+        }
+        Widget::Breadcrumb { model, options, .. } => {
+            if let Some(plan) = crate::widgets::breadcrumb::geometry::plan_for_node(taffy, node) {
+                canvas.save();
+                canvas.clip_rect(SkiaRect::from_xywh(0.0, 0.0, size.0, size.1), None, false);
+                breadcrumb::draw(breadcrumb::BreadcrumbPaint {
+                    canvas,
+                    renderer: image_cache.rich_text_renderer(),
+                    model,
+                    options,
+                    plan: &plan,
+                    owner: resolved_id.unwrap(),
+                    focus: focused_id,
+                    mouse: local_mouse,
+                    theme,
+                    direction: node_layout_direction(taffy, node),
+                    effects: shows_interaction_effects,
+                });
+                canvas.restore();
+            }
         }
         Widget::TabBar { tabs, active, .. } | Widget::TabBarWith { tabs, active, .. } => {
             let tab_w = size.0 / tabs.len().max(1) as f32;

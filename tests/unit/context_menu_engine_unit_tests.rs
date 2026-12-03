@@ -64,6 +64,7 @@ fn collect_runtime(
         RuntimeMetadataSources {
             input_states: &HashMap::new(),
             taffy: &taffy,
+            renderer: &crate::render::RichTextRenderer::default(),
         },
         widget,
         Some(root),

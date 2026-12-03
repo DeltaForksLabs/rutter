@@ -569,6 +569,9 @@ pub(crate) enum WidgetIdTag {
     PointerRegion = 48,
     ComboBox = 49,
     GridSection = 50,
+    Breadcrumb = 51,
+    BreadcrumbItem = 52,
+    BreadcrumbOverflow = 53,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -687,7 +690,15 @@ pub(crate) fn resolve_table_empty_row_id(table_id: u64) -> u64 {
     resolve_keyed_subwidget_id(table_id, WidgetIdTag::TableEmptyRow, &[])
 }
 
-fn resolve_keyed_subwidget_id(base_id: u64, tag: WidgetIdTag, keys: &[u64]) -> u64 {
+pub(crate) fn resolve_dropdown_item_id(trigger: u64, path: &[usize]) -> u64 {
+    resolve_subwidget_path_id(trigger, WidgetIdTag::DropdownMenuItem, path)
+}
+
+pub(crate) fn resolve_dropdown_popup_id(trigger: u64, path: &[usize]) -> u64 {
+    resolve_subwidget_path_id(trigger, WidgetIdTag::DropdownMenuPopup, path)
+}
+
+pub(crate) fn resolve_keyed_subwidget_id(base_id: u64, tag: WidgetIdTag, keys: &[u64]) -> u64 {
     let mut hash = hash_widget_id_segment(WIDGET_ID_HASH_OFFSET, tag as u64);
     hash = hash_widget_id_segment(hash, base_id);
     for key in keys {
@@ -1079,6 +1090,13 @@ pub enum Widget<'a, Msg> {
         id: u64,
         label: &'a str,
         entries: Vec<DropdownMenuEntry<'a, Msg>>,
+        style: Style,
+    },
+    /// Responsive navigation path; construct with [`Widget::breadcrumb`].
+    Breadcrumb {
+        id: u64,
+        model: crate::BreadcrumbModel<'a, Msg>,
+        options: crate::BreadcrumbOptions<'a>,
         style: Style,
     },
     Popover {
@@ -3110,6 +3128,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             | Self::Toast { id: slot, .. }
             | Self::ContextMenu { id: slot, .. }
             | Self::DropdownMenu { id: slot, .. }
+            | Self::Breadcrumb { id: slot, .. }
             | Self::Popover { id: slot, .. }
             | Self::CarouselViewWith { id: slot, .. }
             | Self::InteractiveCarouselViewWith { id: slot, .. }
@@ -3228,6 +3247,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             Self::Toast { id, .. } => (Some(*id), WidgetIdTag::Toast, "Toast"),
             Self::ContextMenu { id, .. } => (Some(*id), WidgetIdTag::ContextMenu, "ContextMenu"),
             Self::DropdownMenu { id, .. } => (Some(*id), WidgetIdTag::DropdownMenu, "DropdownMenu"),
+            Self::Breadcrumb { id, .. } => (Some(*id), WidgetIdTag::Breadcrumb, "Breadcrumb"),
             Self::Popover { id, .. } => (Some(*id), WidgetIdTag::Popover, "Popover"),
             Self::CarouselView { id, .. } | Self::CarouselViewWith { id, .. } => {
                 (Some(*id), WidgetIdTag::CarouselView, "CarouselView")
@@ -3434,9 +3454,8 @@ impl<'a, Msg> Widget<'a, Msg> {
 
     pub(crate) fn dropdown_menu_popup_id(&self, widget_path: &[usize]) -> Option<u64> {
         match self {
-            Self::DropdownMenu { .. } => Some(resolve_subwidget_path_id(
+            Self::DropdownMenu { .. } => Some(resolve_dropdown_popup_id(
                 self.resolved_id(widget_path)?,
-                WidgetIdTag::DropdownMenuPopup,
                 &[],
             )),
             _ => None,
@@ -3449,9 +3468,8 @@ impl<'a, Msg> Widget<'a, Msg> {
         entry_path: &[usize],
     ) -> Option<u64> {
         match self {
-            Self::DropdownMenu { .. } => Some(resolve_subwidget_path_id(
+            Self::DropdownMenu { .. } => Some(resolve_dropdown_popup_id(
                 self.resolved_id(widget_path)?,
-                WidgetIdTag::DropdownMenuPopup,
                 entry_path,
             )),
             _ => None,
@@ -3464,9 +3482,8 @@ impl<'a, Msg> Widget<'a, Msg> {
         entry_path: &[usize],
     ) -> Option<u64> {
         match self {
-            Self::DropdownMenu { .. } => Some(resolve_subwidget_path_id(
+            Self::DropdownMenu { .. } => Some(resolve_dropdown_item_id(
                 self.resolved_id(widget_path)?,
-                WidgetIdTag::DropdownMenuItem,
                 entry_path,
             )),
             _ => None,

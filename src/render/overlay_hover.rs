@@ -12,8 +12,7 @@ use super::dropdown_menu_overlay::{DropdownMenuOverlayHit, hit_test_dropdown_men
 use super::hit_test::popover_rect;
 use super::search_overlay::search_popup_layout;
 use super::select_overlay::collector::{
-    collect_open_dropdown_overlays, collect_open_search_overlays_with_resources,
-    collect_open_select_overlays,
+    collect_open_search_overlays_with_resources, collect_open_select_overlays,
 };
 use super::select_overlay::select_popup_surface_contains;
 use crate::engine::widget_state::{PopoverState, WidgetState};
@@ -149,7 +148,7 @@ impl OverlayHoverCoverage {
             dropdown: if matches!(native, Some((super::NativeMenuKind::Dropdown(_), _))) {
                 covered
             } else {
-                dropdown_captures_hover(input)
+                dropdown_captures_hover(input, resources)
             },
             search: search_captures_hover(input, resources),
             select: select_captures_hover(input),
@@ -184,13 +183,17 @@ fn context_menu_captures_hover<Msg>(input: &OverlayHoverInput<'_, '_, Msg>) -> b
     })
 }
 
-fn dropdown_captures_hover<Msg>(input: &OverlayHoverInput<'_, '_, Msg>) -> bool {
-    let overlays = collect_open_dropdown_overlays(
+fn dropdown_captures_hover<Msg>(
+    input: &OverlayHoverInput<'_, '_, Msg>,
+    resources: &super::RichTextResources<'_>,
+) -> bool {
+    let overlays = super::select_overlay::collector::collect_open_dropdown_overlays_with_resources(
         input.widget,
         input.taffy,
         input.root,
         input.widget_states,
         input.viewport,
+        resources,
     );
     matches!(
         hit_test_dropdown_menu_overlay(&overlays, input.mouse, input.viewport, input.direction),

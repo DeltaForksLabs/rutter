@@ -15,9 +15,6 @@ use crate::engine::widget_state::WidgetState;
 use crate::i18n::LayoutDirection;
 use crate::input_state::InputWidgetState;
 use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
-use crate::render::select_overlay::collector::{
-    collect_dropdown_triggers, collect_open_dropdown_overlays,
-};
 use crate::render::{RichTextRenderer, RichTextResources};
 use crate::widget::id::resolve_accessibility_path_id;
 use crate::widget::{
@@ -32,6 +29,7 @@ use crate::widgets::table_of_contents::{collect_entries, entry_rects, layout_nod
 use crate::widgets::time::{ClockFormat, TimeZone, current_clock_text};
 
 mod action_queue;
+mod breadcrumb;
 mod dropdown_menu;
 mod search;
 mod tab_bar;
@@ -105,34 +103,38 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
     renderer: Option<&RichTextRenderer>,
 ) -> TreeUpdate {
     let resources = RichTextResources::new(renderer);
-    let dropdown_geometries = collect_dropdown_triggers(
-        widget,
-        taffy,
-        root_node,
-        inputs.widget_states,
-        inputs.viewport,
-    )
-    .into_iter()
-    .map(|trigger| {
-        (
-            trigger.id,
-            DropdownAccessibilityGeometry {
-                anchor: trigger.anchor,
-                visible_anchor: trigger.visible_anchor,
-            },
+    let dropdown_geometries =
+        crate::render::select_overlay::collector::collect_dropdown_triggers_with_resources(
+            widget,
+            taffy,
+            root_node,
+            inputs.widget_states,
+            inputs.viewport,
+            &resources,
         )
-    })
-    .collect();
-    let visible_dropdowns = collect_open_dropdown_overlays(
-        widget,
-        taffy,
-        root_node,
-        inputs.widget_states,
-        inputs.viewport,
-    )
-    .into_iter()
-    .map(|overlay| overlay.id)
-    .collect();
+        .into_iter()
+        .map(|trigger| {
+            (
+                trigger.id,
+                DropdownAccessibilityGeometry {
+                    anchor: trigger.anchor,
+                    visible_anchor: trigger.visible_anchor,
+                },
+            )
+        })
+        .collect();
+    let visible_dropdowns =
+        crate::render::select_overlay::collector::collect_open_dropdown_overlays_with_resources(
+            widget,
+            taffy,
+            root_node,
+            inputs.widget_states,
+            inputs.viewport,
+            &resources,
+        )
+        .into_iter()
+        .map(|overlay| overlay.id)
+        .collect();
     let search_popups = search::collect_search_accessibility_popups(
         widget,
         taffy,
@@ -308,6 +310,9 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             }
             Widget::Table { model, options, .. } => {
                 table::collect(self, widget, model, options, frame, path)
+            }
+            Widget::Breadcrumb { model, options, .. } => {
+                breadcrumb::collect(self, widget, model, options, node, frame, path)
             }
             Widget::Popover {
                 anchor,
@@ -984,8 +989,8 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         let mut item_builder = AccessibilityBuilder::new(
             &item_taffy,
             self.inputs,
-            HashMap::new(),
-            HashSet::new(),
+            std::mem::take(&mut self.dropdown_geometries),
+            std::mem::take(&mut self.visible_dropdowns),
             // Popup geometry and ownership were collected in window coordinates
             // across the full tree. Reuse it under the keyed path; collecting an
             // item-local popup would constrain it to the card and duplicate IDs.
@@ -993,11 +998,14 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             self.resources,
         );
         item_builder.grid_header_offset = self.grid_header_offset;
+        item_builder.native_menu_layout = self.native_menu_layout.clone();
         item_builder.grid_header_clip = self.grid_header_clip;
         item_builder.live_cell_subtree = live_cell_subtree;
         item_builder.clip_grid_headers(rect_from_layout(origin, size.0, size.1));
         let children = item_builder.collect(&item, Some(root), origin, path);
         self.search_popups = std::mem::take(&mut item_builder.search_popups);
+        self.dropdown_geometries = std::mem::take(&mut item_builder.dropdown_geometries);
+        self.visible_dropdowns = std::mem::take(&mut item_builder.visible_dropdowns);
         self.cell_portals.extend(item_builder.cell_portals);
         self.nodes.append(&mut item_builder.nodes);
         pop_interactive_virtual_item_path(path);

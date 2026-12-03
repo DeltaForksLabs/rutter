@@ -12,7 +12,8 @@ use crate::pointer::{
 };
 use crate::render::hit_test::HitResult;
 use crate::render::select_overlay::collector::{
-    collect_open_dropdown_overlays, collect_open_select_overlays,
+    collect_open_dropdown_overlays_with_resources as collect_open_dropdown_overlays,
+    collect_open_select_overlays,
 };
 use crate::widget::id::WidgetIdError;
 
@@ -589,6 +590,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             self.engine.last_root_node,
             &self.engine.widget_states,
             viewport,
+            &crate::render::RichTextResources::new(Some(
+                self.engine.image_cache.rich_text_renderer(),
+            )),
         )
         .is_empty();
         let search_open =

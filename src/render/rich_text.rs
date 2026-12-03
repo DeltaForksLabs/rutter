@@ -130,6 +130,20 @@ impl Default for RichTextRenderer {
 }
 
 impl RichTextRenderer {
+    pub(crate) fn measure_single_line(
+        &self,
+        text: &str,
+        font_size: f32,
+        direction: crate::i18n::LayoutDirection,
+    ) -> RichTextMetrics {
+        let mut paragraph = self.single_line_paragraph(text, font_size, Color::BLACK, direction);
+        paragraph.layout(UNCONSTRAINED_PARAGRAPH_WIDTH);
+        RichTextMetrics {
+            width: paragraph.max_intrinsic_width().ceil(),
+            height: paragraph.height().ceil(),
+        }
+    }
+
     /// Shapes, ellipsizes and paints with the same fallback paragraph metrics.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_single_line(

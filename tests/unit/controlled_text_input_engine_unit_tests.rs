@@ -58,6 +58,7 @@ fn runtime_for(widget: &Widget<'_, ()>) -> WidgetRuntimeCaches<()> {
         RuntimeMetadataSources {
             input_states: &HashMap::new(),
             taffy: &taffy,
+            renderer: &crate::render::RichTextRenderer::default(),
         },
         widget,
         None,

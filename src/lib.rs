@@ -97,13 +97,16 @@ pub use widget::{
     VirtualItemKeyError, VirtualSelection, VirtualSelectionWith, Widget, WidgetConfigError,
     validate_counter, validate_slider, validate_virtual_grid, validate_virtual_list,
 };
+pub use widgets::breadcrumb::{
+    BreadcrumbError, BreadcrumbItem, BreadcrumbModel, BreadcrumbOptions, BreadcrumbSeparator,
+};
 pub use widgets::color_picker::{
     ColorError, ColorFormat, ColorPickerCallbacks, ColorPickerCallbacksWith, ColorPickerEvent,
     ColorPickerIds, ColorPickerState, PickerColor,
 };
 pub use widgets::{
-    calendar, carousel, color_picker, combo_box, dropdown_menu, dynamic_island, rich_text, search,
-    table, table_of_contents, time,
+    breadcrumb, calendar, carousel, color_picker, combo_box, dropdown_menu, dynamic_island,
+    rich_text, search, table, table_of_contents, time,
 };
 
 // ── Re-exports de dependências públicas ──────────────────────

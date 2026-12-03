@@ -9,6 +9,7 @@
 //   cargo run -- slider
 // ============================================================
 
+pub mod breadcrumb_demo;
 pub mod calendar_demo;
 pub mod carousel_demo;
 pub mod color_picker_demo;
@@ -106,6 +107,7 @@ mod tests {
             "widgets/accordion_demo.rs",
             "widgets/advanced_widgets_demo.rs",
             "widgets/button_content_demo.rs",
+            "widgets/breadcrumb_demo.rs",
             "widgets/calendar_demo.rs",
             "widgets/carousel_demo.rs",
             "widgets/color_picker_demo.rs",
@@ -137,7 +139,7 @@ mod tests {
             "widgets/vlist_demo.rs",
             "apps/native_popup_clock/main.rs",
         );
-        assert_eq!(sources.len(), 33);
+        assert_eq!(sources.len(), 34);
         for (name, source) in sources {
             assert!(
                 source.contains("rutter::spacing"),

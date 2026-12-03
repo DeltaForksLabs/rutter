@@ -125,6 +125,22 @@ impl<Msg: Clone> DropdownMenuRuntime<Msg> {
         }
     }
 
+    pub(super) fn from_trigger(id: u64, entries: &[DropdownMenuEntry<'_, Msg>]) -> Self {
+        let item_ids = flatten_entry_paths(entries)
+            .into_iter()
+            .filter_map(|path| {
+                entry_at_path(entries, &path)?.is_focusable().then(|| {
+                    let item = crate::widget::resolve_dropdown_item_id(id, &path);
+                    (path, item)
+                })
+            })
+            .collect();
+        Self {
+            entries: to_owned_entries(entries),
+            item_ids,
+        }
+    }
+
     pub(super) fn item_id(&self, path: &[usize]) -> Option<u64> {
         self.item_ids.get(path).copied()
     }
