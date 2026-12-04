@@ -66,6 +66,7 @@ pub(crate) enum WidgetStructureKind {
     Menubar,
     Custom,
     PointerRegion,
+    Badge,
 }
 
 impl WidgetStructureKind {
@@ -130,6 +131,7 @@ impl WidgetStructureKind {
             Self::Menubar => "Menubar",
             Self::Custom => "Custom",
             Self::PointerRegion => "PointerRegion",
+            Self::Badge => "Badge",
         }
     }
 }
@@ -144,6 +146,7 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         Widget::Spacer { .. } => Kind::Spacer,
         Widget::Divider { .. } => Kind::Divider,
         Widget::Text { .. } | Widget::RichText { .. } => Kind::Text,
+        Widget::Badge { .. } => Kind::Badge,
         Widget::Heading { .. } => Kind::Heading,
         Widget::Image { .. } => Kind::Image,
         Widget::Button { .. } => Kind::Button,

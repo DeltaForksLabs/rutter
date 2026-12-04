@@ -97,6 +97,7 @@ pub use widget::{
     VirtualItemKeyError, VirtualSelection, VirtualSelectionWith, Widget, WidgetConfigError,
     validate_counter, validate_slider, validate_virtual_grid, validate_virtual_list,
 };
+pub use widgets::badge::{Badge, BadgeAdornment, BadgeContext, BadgeError, BadgeVariant};
 pub use widgets::breadcrumb::{
     BreadcrumbError, BreadcrumbItem, BreadcrumbModel, BreadcrumbOptions, BreadcrumbSeparator,
 };
@@ -108,7 +109,7 @@ pub use widgets::menubar::{
     MenubarError, MenubarMenu, MenubarModel, MenubarOptions, MenubarRadioGroup, MenubarRadioItem,
 };
 pub use widgets::{
-    breadcrumb, calendar, carousel, color_picker, combo_box, dropdown_menu, dynamic_island,
+    badge, breadcrumb, calendar, carousel, color_picker, combo_box, dropdown_menu, dynamic_island,
     menubar, rich_text, search, table, table_of_contents, time,
 };
 

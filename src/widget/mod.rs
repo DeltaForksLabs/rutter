@@ -576,6 +576,7 @@ pub(crate) enum WidgetIdTag {
     MenubarMenu = 55,
     MenubarRadioGroup = 56,
     MenubarScroll = 57,
+    Badge = 58,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -779,6 +780,12 @@ pub enum Widget<'a, Msg> {
     },
     RichText {
         content: RichText<'a>,
+        style: Style,
+    },
+    /// A compact, intrinsically measured native label or message-based action/link.
+    Badge {
+        id: u64,
+        badge: crate::Badge<'a, Msg>,
         style: Style,
     },
     Image {
@@ -1459,6 +1466,15 @@ impl<'a, Msg> Widget<'a, Msg> {
     /// ```
     pub fn rich_text(content: RichText<'a>, style: Style) -> Self {
         Self::RichText { content, style }
+    }
+
+    /// Creates a passive badge unless the model specifies `on_press` or `on_follow`.
+    pub fn badge(badge: crate::Badge<'a, Msg>, style: Style) -> Self {
+        Self::Badge {
+            id: AUTO_ID,
+            badge,
+            style,
+        }
     }
 
     /// Creates a button whose visual content is another widget.
@@ -3112,6 +3128,7 @@ impl<'a, Msg> Widget<'a, Msg> {
     fn assign_raw_id(&mut self, id: u64) -> bool {
         match self {
             Self::TextInput { id: slot, .. }
+            | Self::Badge { id: slot, .. }
             | Self::TextInputWith { id: slot, .. }
             | Self::TextArea { id: slot, .. }
             | Self::TextAreaWith { id: slot, .. }
@@ -3204,6 +3221,7 @@ impl<'a, Msg> Widget<'a, Msg> {
 
     pub(crate) fn id_owner_metadata(&self) -> Option<(Option<u64>, WidgetIdTag, &'static str)> {
         Some(match self {
+            Self::Badge { id, .. } => (Some(*id), WidgetIdTag::Badge, "Badge"),
             Self::Button { .. } | Self::ButtonContent { .. } => {
                 (None, WidgetIdTag::Button, "Button")
             }
@@ -3305,6 +3323,7 @@ impl<'a, Msg> Widget<'a, Msg> {
 
     pub(crate) fn keyboard_focus_id(&self, path: &[usize]) -> Option<u64> {
         match self {
+            Self::Badge { badge, .. } if badge.is_interactive() => self.resolved_id(path),
             Self::Button { .. } | Self::ButtonContent { .. } => {
                 Some(resolve_widget_id(AUTO_ID, WidgetIdTag::Button, path))
             }

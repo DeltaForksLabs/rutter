@@ -362,6 +362,9 @@ fn collect_overlay_focus_scope<Msg>(
 
 fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path: &mut Vec<usize>) {
     match widget {
+        Widget::Badge { badge, .. } if badge.is_interactive() => {
+            out.push(widget.keyboard_focus_id(path).unwrap());
+        }
         Widget::Disabled { .. } => {}
         Widget::Breadcrumb { .. } | Widget::Menubar { .. } => {
             out.push(widget.resolved_id(path).unwrap())
@@ -1464,7 +1467,11 @@ fn collect_interactive_virtual_children<Msg>(
     path: &mut Vec<usize>,
 ) {
     match widget {
-        Widget::Disabled { .. } => {}
+        // Disabled wrappers suppress input, not presentation-state liveness,
+        // and are transparent to both identity paths and layout nodes.
+        Widget::Disabled { child } => collect_interactive_virtual_liveness(
+            child, states, stateful, input_ids, custom_ids, path,
+        ),
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             for (index, child) in children.iter().enumerate() {
                 path.push(index);
@@ -1512,6 +1519,33 @@ fn collect_interactive_virtual_children<Msg>(
         }
         _ => {}
     }
+}
+
+fn seed_visible_item_animations<Msg>(
+    widget: &Widget<Msg>,
+    states: &mut HashMap<u64, WidgetState>,
+    path: &mut Vec<usize>,
+) -> Result<(), WidgetIdError> {
+    // First-visible keyed items are absent from the initial liveness pass.
+    // Discover presentation seeds independently of callback traversal, which
+    // intentionally stops at an enabled ButtonContent's interaction boundary.
+    let mut seeds = Vec::new();
+    collect_stateful_ids_at_path(widget, &mut seeds, path);
+    for (id, kind) in seeds {
+        if kind != "anim" {
+            continue;
+        }
+        let state = states
+            .entry(id)
+            .or_insert_with(|| WidgetState::Anim(AnimState::default()));
+        if state.as_anim().is_none() {
+            return Err(WidgetIdError::RuntimeOverride {
+                value: id,
+                cache: "visible item animation",
+            });
+        }
+    }
+    Ok(())
 }
 
 fn append_interactive_virtual_focus_order<Msg>(
@@ -2785,6 +2819,12 @@ impl<A: AppLogic> RutterEngine<A> {
             Some(root),
             theme.spacing,
         )?;
+        // A visible keyed item can materialize after its collection first learns
+        // its viewport. Animation is registered during that publication.
+        self.has_animated = self
+            .widget_states
+            .values()
+            .any(|state| state.as_anim().is_some());
         let mut revealed_scrolls = scroll_runtime::reconcile(
             &widget_tree,
             (&self.taffy, root, self.image_cache.rich_text_renderer()),
@@ -3236,6 +3276,21 @@ impl<A: AppLogic> RutterEngine<A> {
                 }
             }
             _ if traversal.disabled => {}
+            Widget::Badge { badge, .. } => {
+                if let Some(message) = badge.message() {
+                    let id = widget.resolved_id(path).unwrap();
+                    insert_runtime_entry(
+                        &mut runtime_caches.buttons,
+                        id,
+                        message.clone(),
+                        "badge actions",
+                    )?;
+                    if badge.is_link() {
+                        // This set is the existing narrow Enter-only link policy.
+                        runtime_caches.breadcrumb_links.insert(id);
+                    }
+                }
+            }
             Widget::Button { on_press, .. } | Widget::ButtonContent { on_press, .. } => {
                 insert_runtime_entry(
                     &mut runtime_caches.buttons,
@@ -3998,8 +4053,27 @@ impl<A: AppLogic> RutterEngine<A> {
             | Widget::InteractiveVirtualGridContentWith { .. }
             | Widget::InteractiveCarouselView { .. }
             | Widget::InteractiveCarouselViewWith { .. } => {
-                // Disabled grids still need presentation geometry after filtering
-                // or reflow, even though they register no interaction callbacks.
+                // Disabled collections still need live presentation geometry for
+                // painting and state liveness, without registering callbacks.
+                if traversal.disabled {
+                    let id = widget.resolved_id(path).unwrap();
+                    if matches!(
+                        widget,
+                        Widget::InteractiveVirtualListContent { .. }
+                            | Widget::InteractiveVirtualListContentWith { .. }
+                    ) {
+                        sync_virtual_list_viewport(widget_states, id, layout);
+                    }
+                    if let Widget::InteractiveCarouselView { items, config, .. }
+                    | Widget::InteractiveCarouselViewWith { items, config, .. } = widget
+                        && let Some(layout) = layout
+                        && let Some(state) = widget_states
+                            .get_mut(&id)
+                            .and_then(WidgetState::as_carousel_mut)
+                    {
+                        state.sync_viewport(layout.size.width, config, items.len());
+                    }
+                }
                 if traversal.disabled
                     && let Widget::InteractiveVirtualGridContent {
                         items,
@@ -4239,27 +4313,29 @@ impl<A: AppLogic> RutterEngine<A> {
                 None
             };
             push_interactive_virtual_item_path(path, key);
-            let result = Self::sync_runtime_metadata_impl(
-                runtime_caches,
-                widget_states,
-                selection_states,
-                RuntimeMetadataSources {
-                    taffy: if node.is_some() {
-                        &item_tree
-                    } else {
-                        sources.taffy
+            let result = seed_visible_item_animations(&item, widget_states, path).and_then(|()| {
+                Self::sync_runtime_metadata_impl(
+                    runtime_caches,
+                    widget_states,
+                    selection_states,
+                    RuntimeMetadataSources {
+                        taffy: if node.is_some() {
+                            &item_tree
+                        } else {
+                            sources.taffy
+                        },
+                        ..sources
                     },
-                    ..sources
-                },
-                &item,
-                RuntimeMetadataTraversal {
-                    node,
-                    abs: Point::new(0.0, 0.0),
-                    spacing: 8.0,
-                    disabled: traversal.disabled,
-                },
-                path,
-            );
+                    &item,
+                    RuntimeMetadataTraversal {
+                        node,
+                        abs: Point::new(0.0, 0.0),
+                        spacing: 8.0,
+                        disabled: traversal.disabled,
+                    },
+                    path,
+                )
+            });
             pop_interactive_virtual_item_path(path);
             result?;
         }

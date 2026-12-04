@@ -1398,6 +1398,7 @@ Migration note for `0.27.0`: `Widget::search_bar(...)` keeps its existing signat
 
 - `Text`
 - `RichText`
+- `Badge`
 - `Image`
 - `ProgressBar`
 - `Spinner`
@@ -1413,6 +1414,88 @@ let content = RichText::from_spans([
 ]);
 let widget: Widget<'_, ()> = Widget::rich_text(content, Style::default());
 ```
+
+### Badge
+
+`Widget::badge(Badge, Style)` is a native, intrinsically measured leaf for compact
+labels, categories and status. `Badge::new` requires a nonblank visible label
+(after the renderer's text-control normalization); icon-only badges are not
+supported. It is passive by default. `on_press(message)` makes it a button;
+`on_follow(message)` makes it a link whose navigation is handled by the application.
+
+```rust
+use rutter::{Badge, BadgeAdornment, BadgeVariant, Widget, WidgetId};
+use rutter::skia_safe::Color;
+use taffy::prelude::Style;
+
+let status: Widget<'_, ()> = Widget::badge(
+    Badge::new("Synchronizing")?
+        .with_variant(BadgeVariant::Primary)
+        .with_end(BadgeAdornment::Spinner),
+    Style::default(),
+);
+let action = Widget::badge(
+    Badge::new("Release details")?
+        .with_colors(Color::from_rgb(255, 235, 180), Color::from_rgb(65, 40, 0))
+        .with_border(Color::from_rgb(140, 90, 0), 1.0)?
+        .with_radius(12.0)?
+        .with_accessible_label("Open release details")?
+        .on_follow(7_u8),
+    Style::default(),
+).with_widget_id(WidgetId::manual(42)?)?.enabled(true);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+- **Appearance:** `Primary`, `Secondary` (default), `Success`, `Danger` and
+  `Outline` resolve against the current theme at paint time. Success/danger use
+  semantic tinted backgrounds with the theme's surface foreground. This set
+  matches existing theme tokens; a warning palette can be supplied with
+  `with_colors(background, foreground)`. Both colors are customized together.
+  Optional borders and radii are independently configurable; widths/radii must
+  be finite and in `0..=1024`, then are clamped to the allocation when painted.
+  No theme fields or font-weight configuration are added.
+- **Adornments and RTL:** `with_start` / `with_end` accept `BadgeAdornment::None`,
+  `Svg(&[u8])` or `Spinner`, independently. Logical slots swap in RTL; artwork
+  is not reflected. SVGs retain their original colors and use the existing
+  bounded SVG validator/raster cache. Malformed or excessive SVGs paint nothing
+  while keeping the slot. Spinner strokes use the badge foreground, with one
+   retained animation phase for both slots; removing the slots/widget retires
+   the animation state. Visible keyed items initialize animation on their first
+   publication, including passive badges inside `ButtonContent`. Disabled
+   collection ancestors suppress interaction without resetting spinner phases.
+   Font resources are retained per surface, not per badge.
+- **Text and geometry:** the same 12px shaped single-line paragraph helpers
+  measure and paint with locale/Taffy direction and fallback fonts. Newlines
+  are flattened; bounded text ellipsizes/clips inside the content box. Default
+  Taffy padding is `spacing::SM` horizontally and `spacing::XS` vertically;
+  a supplied nonzero padding replaces that inset rather than adding to it.
+  An all-zero padding selects the compact default. Slot/text gaps are
+  `spacing::XS`; 12px artwork and typography are dimensions, not spacing tokens.
+  Interactive badges default to a **painted 32×32px minimum allocation**, not
+  invisible hit slop. Application `Style` constraints/minima can override it.
+- **Interaction and identity:** passive badges have no focus or action. Buttons
+  accept Enter/Space; links accept Enter only. Both support pointer and accessible
+  Click, use current published messages, and participate in scroll-to-focus and
+  scoped keyed interactive collections. `.enabled(false)` uses theme disabled
+  alpha and removes actions/focus. `with_id`, `try_with_id` and `with_widget_id`
+  assign actual native leaf IDs, including for passive badges.
+- **Accessibility and composition:** exactly one Label, Button or Link node,
+  with the full label or `with_accessible_label` override even when ellipsized.
+  Decorations do not become nodes. A spinner sets busy on this node, creates no
+  implicit live region, and does **not** automatically disable the action.
+  There are no arbitrary interactive children. Compose passive badges inside
+  `ButtonContent` or other containers; the enclosing button owns activation and
+  its accessible name.
+
+Run `cargo run -- badge` or `cargo run -- badge_rtl` for the responsive, scrollable
+demo in `examples/widgets/badge_demo.rs`: theme variants, paired custom colors,
+all adornment combinations, actionable/link state updates, disabled controls,
+constrained mixed-script labels and a passive badge inside a button.
+
+**Source compatibility:** the new public `Widget::Badge` and
+`RutterContext::Badge` variants require downstream exhaustive matches to add an
+arm. Existing identity tags are unchanged; Badge appends a new tag. No new
+`WidgetState` variant, dependencies, lockfile changes or data migration are needed.
 
 ### Composite Widgets
 

@@ -721,6 +721,10 @@ fn hit_test_impl<Msg: Clone>(
                 msg: on_press.clone(),
             })
         }
+        Widget::Badge { badge, .. } => badge.message().map(|msg| HitResult::Message {
+            focus_id: widget.keyboard_focus_id(path),
+            msg: msg.clone(),
+        }),
         Widget::TextInput { .. }
         | Widget::TextInputWith { .. }
         | Widget::TextArea { .. }
@@ -1995,6 +1999,9 @@ fn collect_stateful_ids_impl<Msg>(
             }
         }
         Widget::Spinner { .. } => out.push((widget.resolved_id(path).unwrap(), "anim")),
+        Widget::Badge { badge, .. } if badge.has_spinner() => {
+            out.push((widget.resolved_id(path).unwrap(), "anim"));
+        }
         Widget::ScrollView { child, .. } => {
             out.push((widget.resolved_id(path).unwrap(), "scroll"));
             path.push(0);

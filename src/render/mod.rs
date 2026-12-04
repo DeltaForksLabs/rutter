@@ -5,6 +5,7 @@
 // Rutter Framework — render/mod.rs
 // ============================================================
 
+mod badge;
 mod breadcrumb;
 pub(crate) mod clock;
 pub(crate) mod context_menu_overlay;
@@ -1286,6 +1287,40 @@ fn draw_widgets_impl<'w, Msg>(
 
     match widget {
         Widget::Disabled { .. } => unreachable!("disabled subtree handled before drawing"),
+        Widget::Badge { badge, .. } => {
+            let bounds = SkiaRect::from_xywh(0.0, 0.0, size.0, size.1);
+            let content = SkiaRect::new(
+                layout.padding.left + layout.border.left,
+                layout.padding.top + layout.border.top,
+                (size.0 - layout.padding.right - layout.border.right)
+                    .max(layout.padding.left + layout.border.left),
+                (size.1 - layout.padding.bottom - layout.border.bottom)
+                    .max(layout.padding.top + layout.border.top),
+            );
+            let angle = widget_states
+                .get(&resolved_id.unwrap())
+                .and_then(|state| state.as_anim())
+                .map(|anim| anim.angle)
+                .unwrap_or(0.0);
+            badge::draw(badge::BadgePaint {
+                canvas,
+                cache: image_cache,
+                badge,
+                bounds,
+                content,
+                theme,
+                direction: if taffy.style(node).unwrap().direction == Direction::Rtl {
+                    LayoutDirection::Rtl
+                } else {
+                    LayoutDirection::Ltr
+                },
+                mouse: local_mouse,
+                focused: focused_id.is_some() && is_focused,
+                effects: shows_interaction_effects,
+                angle,
+                scale,
+            });
+        }
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             let ids = taffy.children(node).unwrap();
             for (i, child) in children.iter().enumerate() {
@@ -5553,20 +5588,34 @@ fn draw_spinner(canvas: &Canvas, angle_deg: f32, size: (f32, f32), theme: &Theme
     let cx = size.0 / 2.0;
     let cy = size.1 / 2.0;
     let r = (size.0.min(size.1) / 2.0 - 3.0).max(4.0);
+    draw_spinner_arc(canvas, angle_deg, Point::new(cx, cy), r, 3.0, theme.primary);
+}
+
+fn draw_spinner_arc(
+    canvas: &Canvas,
+    angle_deg: f32,
+    center: Point,
+    r: f32,
+    stroke: f32,
+    color: SkiaColor,
+) {
+    canvas.save();
+    canvas.translate(center);
     let mut tp = Paint::default();
     tp.set_style(paint::Style::Stroke);
-    tp.set_stroke_width(3.0);
-    tp.set_color(Theme::alpha(theme.primary, 30));
+    tp.set_stroke_width(stroke);
+    tp.set_color(Theme::alpha(color, 30));
     tp.set_anti_alias(true);
-    canvas.draw_circle((cx, cy), r, &tp);
-    let arc = SkiaRect::from_xywh(cx - r, cy - r, r * 2.0, r * 2.0);
+    canvas.draw_circle((0.0, 0.0), r, &tp);
+    let arc = SkiaRect::from_xywh(-r, -r, r * 2.0, r * 2.0);
     let mut ap = Paint::default();
     ap.set_style(paint::Style::Stroke);
-    ap.set_stroke_width(3.0);
-    ap.set_color(theme.primary);
+    ap.set_stroke_width(stroke);
+    ap.set_color(color);
     ap.set_anti_alias(true);
     ap.set_stroke_cap(paint::Cap::Round);
     canvas.draw_arc(arc, angle_deg - 90.0, 270.0, false, &ap);
+    canvas.restore();
 }
 
 fn draw_divider(canvas: &Canvas, orientation: Orientation, size: (f32, f32), theme: &Theme) {

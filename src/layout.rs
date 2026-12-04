@@ -107,6 +107,7 @@ pub enum RutterContext {
     Field {
         intrinsic_height: f32,
     },
+    Badge(crate::BadgeContext),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -458,6 +459,11 @@ impl LayoutBlueprint {
                 None,
                 style.clone(),
                 RutterContext::RichText(content.to_owned_spec()),
+            ),
+            Widget::Badge { badge, style, .. } => Self::leaf_with_context(
+                Some(widget.resolved_id(path).unwrap()),
+                crate::widgets::badge::layout_style(style, badge.is_interactive()),
+                RutterContext::Badge(crate::BadgeContext::new(badge)),
             ),
             Widget::Menubar { model, style, .. } => {
                 let mut style = style.clone();
@@ -917,6 +923,22 @@ pub(crate) fn compute_layout_with_renderer(
                     measure_plain_text(text, known, available, style.direction, rich_text_renderer)
                 }
                 Some(RutterContext::Counter(counter)) => measure_counter(counter, known),
+                Some(RutterContext::Badge(context)) => {
+                    let direction = if style.direction == Direction::Rtl {
+                        LayoutDirection::Rtl
+                    } else {
+                        LayoutDirection::Ltr
+                    };
+                    let measured = context.measure(rich_text_renderer, direction);
+                    Size {
+                        width: known.width.unwrap_or_else(|| match available.width {
+                            AvailableSpace::Definite(width) => measured.width.min(width.max(0.0)),
+                            AvailableSpace::MinContent => 0.0,
+                            AvailableSpace::MaxContent => measured.width,
+                        }),
+                        height: known.height.unwrap_or(measured.height),
+                    }
+                }
                 Some(RutterContext::Menubar(context)) => Size {
                     width: known.width.unwrap_or_else(|| match available.width {
                         AvailableSpace::Definite(width) => width.min(context.preferred_width()),

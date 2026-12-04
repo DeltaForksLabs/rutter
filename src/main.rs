@@ -54,6 +54,8 @@ fn main() {
         "accordion" => widget_examples::accordion_demo::run(),
         "advanced" => widget_examples::advanced_widgets_demo::run(),
         "breadcrumb" => widget_examples::breadcrumb_demo::run(),
+        "badge" => widget_examples::badge_demo::run(),
+        "badge_rtl" => widget_examples::badge_demo::run_rtl(),
         "breadcrumb_rtl" => widget_examples::breadcrumb_demo::run_rtl(),
         "menubar" => widget_examples::menubar_demo::run(),
         "menubar_rtl" => widget_examples::menubar_demo::run_rtl(),

@@ -1380,6 +1380,15 @@ fn collect_indexed_child<Msg>(
 
 fn leaf_role<Msg>(widget: &Widget<Msg>) -> Option<Role> {
     Some(match widget {
+        Widget::Badge { badge, .. } => {
+            if badge.is_link() {
+                Role::Link
+            } else if badge.is_interactive() {
+                Role::Button
+            } else {
+                Role::Label
+            }
+        }
         Widget::Text { .. } | Widget::RichText { .. } => Role::TextRun,
         Widget::Heading { .. } => Role::Heading,
         Widget::Image { .. } => Role::Image,
@@ -1496,6 +1505,7 @@ fn apply_heading_props<Msg>(node: &mut Node, widget: &Widget<Msg>) {
 
 fn apply_actions<Msg>(node: &mut Node, widget: &Widget<Msg>) {
     match widget {
+        Widget::Badge { badge, .. } if badge.is_interactive() => node.add_action(Action::Click),
         Widget::Button { .. }
         | Widget::ButtonContent { .. }
         | Widget::Checkbox { .. }
@@ -1531,6 +1541,7 @@ fn apply_toggle_props<Msg>(node: &mut Node, widget: &Widget<Msg>) {
 
 fn apply_numeric_props<Msg>(node: &mut Node, widget: &Widget<Msg>) {
     match widget {
+        Widget::Badge { badge, .. } if badge.has_spinner() => node.set_busy(),
         Widget::Slider {
             value,
             min,
@@ -1766,6 +1777,7 @@ fn set_widget_label<Msg>(
         }
         Widget::Button { text, .. } => node.set_label(*text),
         Widget::ButtonContent { label, .. } => node.set_label(*label),
+        Widget::Badge { badge, .. } => node.set_label(badge.accessible_label()),
         Widget::TextInput { label, .. }
         | Widget::TextInputWith { label, .. }
         | Widget::TextArea { label, .. }

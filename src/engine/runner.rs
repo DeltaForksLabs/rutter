@@ -60,6 +60,8 @@ use crate::widget::{CustomPoint, CustomPointerEvent, CustomSize};
 
 mod accessibility_actions;
 #[cfg(test)]
+mod badge_tests;
+#[cfg(test)]
 mod breadcrumb_tests;
 #[cfg(test)]
 mod captured_composed_tests;
