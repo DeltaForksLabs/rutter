@@ -155,10 +155,34 @@ impl RichTextRenderer {
         color: Color,
         direction: crate::i18n::LayoutDirection,
     ) {
+        self.draw_single_line_aligned(
+            canvas,
+            text,
+            font_size,
+            bounds,
+            color,
+            direction,
+            skia_safe::textlayout::TextAlign::Start,
+        );
+    }
+
+    /// Alignment is independent of bidi direction (e.g. inline-end shortcuts).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_single_line_aligned(
+        &self,
+        canvas: &Canvas,
+        text: &str,
+        font_size: f32,
+        bounds: skia_safe::Rect,
+        color: Color,
+        direction: crate::i18n::LayoutDirection,
+        alignment: skia_safe::textlayout::TextAlign,
+    ) {
         if text.is_empty() || !valid_paint_bounds((bounds.width(), bounds.height())) {
             return;
         }
-        let mut paragraph = self.single_line_paragraph(text, font_size, color, direction);
+        let mut paragraph =
+            self.single_line_paragraph_aligned(text, font_size, color, direction, alignment);
         paragraph.layout(bounds.width());
         canvas.save();
         canvas.clip_rect(bounds, None, false);
@@ -179,6 +203,23 @@ impl RichTextRenderer {
         color: Color,
         direction: crate::i18n::LayoutDirection,
     ) -> Paragraph {
+        self.single_line_paragraph_aligned(
+            text,
+            font_size,
+            color,
+            direction,
+            skia_safe::textlayout::TextAlign::Start,
+        )
+    }
+
+    fn single_line_paragraph_aligned(
+        &self,
+        text: &str,
+        font_size: f32,
+        color: Color,
+        direction: crate::i18n::LayoutDirection,
+        alignment: skia_safe::textlayout::TextAlign,
+    ) -> Paragraph {
         let mut text_style = TextStyle::new();
         text_style.set_font_families(&["sans-serif"]);
         text_style.set_font_size(font_size);
@@ -187,7 +228,7 @@ impl RichTextRenderer {
         style.set_text_style(&text_style);
         style.set_max_lines(1);
         style.set_ellipsis("…");
-        style.set_text_align(skia_safe::textlayout::TextAlign::Start);
+        style.set_text_align(alignment);
         style.set_text_direction(match direction {
             crate::i18n::LayoutDirection::Ltr => TextDirection::LTR,
             crate::i18n::LayoutDirection::Rtl => TextDirection::RTL,

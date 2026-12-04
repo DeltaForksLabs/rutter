@@ -31,6 +31,7 @@ use crate::widgets::time::{ClockFormat, TimeZone, current_clock_text};
 mod action_queue;
 mod breadcrumb;
 mod dropdown_menu;
+mod menubar;
 mod search;
 mod tab_bar;
 mod table;
@@ -103,15 +104,17 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
     renderer: Option<&RichTextRenderer>,
 ) -> TreeUpdate {
     let resources = RichTextResources::new(renderer);
-    let dropdown_geometries =
-        crate::render::select_overlay::collector::collect_dropdown_triggers_with_resources(
+    let menu_visibility =
+        crate::render::select_overlay::collector::collect_menu_visibility_with_resources(
             widget,
             taffy,
             root_node,
             inputs.widget_states,
             inputs.viewport,
             &resources,
-        )
+        );
+    let dropdown_geometries = menu_visibility
+        .triggers
         .into_iter()
         .map(|trigger| {
             (
@@ -123,15 +126,8 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
             )
         })
         .collect();
-    let visible_dropdowns =
-        crate::render::select_overlay::collector::collect_open_dropdown_overlays_with_resources(
-            widget,
-            taffy,
-            root_node,
-            inputs.widget_states,
-            inputs.viewport,
-            &resources,
-        )
+    let visible_dropdowns = menu_visibility
+        .dropdowns
         .into_iter()
         .map(|overlay| overlay.id)
         .collect();
@@ -154,6 +150,7 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
         &resources,
     );
     builder.native_menu_layout = native.cloned();
+    builder.menubar_controls = menu_visibility.menubar_controls;
     let children = builder.collect(
         widget,
         Some(root_node),
@@ -176,6 +173,7 @@ struct AccessibilityBuilder<'layout, 'input> {
     cell_portals: HashSet<NodeId>,
     dropdown_geometries: HashMap<u64, DropdownAccessibilityGeometry>,
     visible_dropdowns: HashSet<u64>,
+    menubar_controls: HashSet<u64>,
     search_popups: HashMap<u64, search::SearchAccessibilityPopup>,
     native_menu_layout: Option<(
         crate::render::NativeMenuKind,
@@ -208,6 +206,7 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             cell_portals: HashSet::new(),
             dropdown_geometries,
             visible_dropdowns,
+            menubar_controls: HashSet::new(),
             search_popups,
             native_menu_layout: None,
         }
@@ -311,15 +310,13 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             Widget::Table { model, options, .. } => {
                 table::collect(self, widget, model, options, frame, path)
             }
+            Widget::Menubar { model, options, .. } => {
+                menubar::collect(self, widget, model, options, node, frame, path)
+            }
             Widget::Breadcrumb { model, options, .. } => {
                 breadcrumb::collect(self, widget, model, options, node, frame, path)
             }
-            Widget::Popover {
-                anchor,
-                content,
-                open,
-                ..
-            } => self.collect_popover(anchor, content, *open, node, frame.origin, path),
+            Widget::Popover { .. } => self.collect_popover(widget, node, frame.origin, path),
             Widget::Accordion {
                 child, expanded, ..
             } => self.collect_accordion(widget, child, *expanded, node, frame, path),
@@ -646,13 +643,25 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
 
     fn collect_popover<Msg>(
         &mut self,
-        anchor: &Widget<Msg>,
-        content: &Widget<Msg>,
-        open: bool,
+        widget: &Widget<Msg>,
         node: Option<TaffyNodeId>,
         abs: Point,
         path: &mut Vec<usize>,
     ) -> Vec<NodeId> {
+        let Widget::Popover {
+            anchor,
+            content,
+            open,
+            ..
+        } = widget
+        else {
+            return Vec::new();
+        };
+        let state = widget
+            .resolved_id(path)
+            .and_then(|id| self.inputs.widget_states.get(&id))
+            .and_then(WidgetState::as_popover);
+        let open = state.map_or(*open, |state| state.is_open);
         let node_children = children_for(self.taffy, node);
         path.push(0);
         let anchor_id = leaf_access_id(anchor, path);
@@ -661,29 +670,60 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             collect_indexed_child(self, anchor, node_children.first().copied(), abs, path, 0);
         self.set_expanded_state(anchor_id, open);
         if open {
+            let Some(popup_node) = node_children.get(1).copied() else {
+                return ids;
+            };
+            let Some(content_node) = children_for(self.taffy, Some(popup_node)).first().copied()
+            else {
+                return ids;
+            };
+            let Ok(layout) = self.taffy.layout(popup_node) else {
+                return ids;
+            };
+            let anchor_frame =
+                LayoutFrame::from_taffy(self.taffy, node_children.first().copied(), abs);
+            let anchor_rect = state.map_or_else(
+                || {
+                    skia_safe::Rect::from_xywh(
+                        anchor_frame.rect.x0 as f32,
+                        anchor_frame.rect.y0 as f32,
+                        anchor_frame.rect.width() as f32,
+                        anchor_frame.rect.height() as f32,
+                    )
+                },
+                |state| {
+                    skia_safe::Rect::from_xywh(
+                        state.anchor_x,
+                        state.anchor_y,
+                        state.anchor_w,
+                        state.anchor_h,
+                    )
+                },
+            );
+            let popup = crate::render::hit_test::popover_rect(
+                anchor_rect,
+                (layout.size.width, layout.size.height),
+                self.inputs.viewport,
+            );
             let start = self.nodes.len();
             let previous_live = self.live_cell_subtree;
             let previous_clip = self.grid_header_clip;
+            let previous_offset = self.grid_header_offset;
             // Floating content owns window-space bounds, rather than the card's clip.
-            if previous_live {
-                self.live_cell_subtree = false;
-                self.grid_header_clip = Rect::new(
-                    0.0,
-                    0.0,
-                    self.inputs.viewport.0 as f64,
-                    self.inputs.viewport.1 as f64,
-                );
-            }
+            self.live_cell_subtree = false;
+            self.grid_header_offset = Point::default();
+            self.grid_header_clip = access_rect(popup);
             ids.extend(collect_indexed_child(
                 self,
                 content,
-                node_children.get(1).copied(),
-                abs,
+                Some(content_node),
+                Point::new(popup.left, popup.top),
                 path,
                 1,
             ));
             self.live_cell_subtree = previous_live;
             self.grid_header_clip = previous_clip;
+            self.grid_header_offset = previous_offset;
             if previous_live {
                 self.cell_portals
                     .extend(self.nodes[start..].iter().map(|(id, _)| *id));
@@ -999,6 +1039,7 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         );
         item_builder.grid_header_offset = self.grid_header_offset;
         item_builder.native_menu_layout = self.native_menu_layout.clone();
+        item_builder.menubar_controls = std::mem::take(&mut self.menubar_controls);
         item_builder.grid_header_clip = self.grid_header_clip;
         item_builder.live_cell_subtree = live_cell_subtree;
         item_builder.clip_grid_headers(rect_from_layout(origin, size.0, size.1));
@@ -1006,6 +1047,7 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         self.search_popups = std::mem::take(&mut item_builder.search_popups);
         self.dropdown_geometries = std::mem::take(&mut item_builder.dropdown_geometries);
         self.visible_dropdowns = std::mem::take(&mut item_builder.visible_dropdowns);
+        self.menubar_controls = std::mem::take(&mut item_builder.menubar_controls);
         self.cell_portals.extend(item_builder.cell_portals);
         self.nodes.append(&mut item_builder.nodes);
         pop_interactive_virtual_item_path(path);

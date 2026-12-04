@@ -304,6 +304,36 @@ impl WidgetIdVisitor {
                 self.register_dialog(widget, DialogAction::Cancel, origin)
             }
             Widget::DropdownMenu { .. } => self.register_dropdown_menu(widget, origin),
+            Widget::Menubar { model, .. } => {
+                let owner = widget.resolved_id(&self.path).unwrap();
+                for forward in [false, true] {
+                    self.insert_subwidget(
+                        crate::widgets::menubar::scroll_id(owner, forward),
+                        WidgetIdTag::MenubarScroll,
+                        "MenubarScroll",
+                        &[usize::from(forward)],
+                        origin,
+                    )?;
+                }
+                for menu in model.menus() {
+                    let key = menu.key();
+                    let id = crate::widgets::menubar::menu_id(owner, key);
+                    self.insert_subwidget(
+                        id,
+                        WidgetIdTag::MenubarMenu,
+                        "MenubarMenu",
+                        &[
+                            (key & 0xffff) as usize,
+                            ((key >> 16) & 0xffff) as usize,
+                            ((key >> 32) & 0xffff) as usize,
+                            ((key >> 48) & 0xffff) as usize,
+                        ],
+                        origin,
+                    )?;
+                    self.register_breadcrumb_menu(id, menu.entries(), origin)?;
+                }
+                Ok(())
+            }
             Widget::Breadcrumb { model, .. } => {
                 let owner = widget.resolved_id(&self.path).unwrap();
                 for item in model.items() {
@@ -408,6 +438,7 @@ impl WidgetIdVisitor {
         origin: WidgetIdOrigin,
     ) -> WidgetIdResult {
         use crate::widgets::{breadcrumb, dropdown_menu::flatten_entry_paths};
+        self.register_menu_radio_groups(trigger, entries, origin)?;
         self.insert_subwidget(
             breadcrumb::menu_popup_id(trigger, &[]),
             WidgetIdTag::DropdownMenuPopup,
@@ -433,6 +464,41 @@ impl WidgetIdVisitor {
                     WidgetIdTag::DropdownMenuPopup,
                     "BreadcrumbMenuPopup",
                     &path,
+                    origin,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn register_menu_radio_groups<Msg>(
+        &mut self,
+        trigger: u64,
+        entries: &[crate::DropdownMenuEntry<'_, Msg>],
+        origin: WidgetIdOrigin,
+    ) -> WidgetIdResult {
+        let mut groups = std::collections::HashSet::new();
+        for path in crate::widgets::dropdown_menu::flatten_entry_paths(entries) {
+            let Some((key, _)) =
+                entry_at_path(entries, &path).and_then(|entry| entry.radio_group())
+            else {
+                continue;
+            };
+            let level = &path[..path.len() - 1];
+            let id = crate::widgets::menubar::radio_group_id(trigger, level, key);
+            if groups.insert(id) {
+                let mut identity = level.to_vec();
+                identity.extend([
+                    (key & 0xffff) as usize,
+                    ((key >> 16) & 0xffff) as usize,
+                    ((key >> 32) & 0xffff) as usize,
+                    ((key >> 48) & 0xffff) as usize,
+                ]);
+                self.insert_subwidget(
+                    id,
+                    WidgetIdTag::MenubarRadioGroup,
+                    "MenuRadioGroup",
+                    &identity,
                     origin,
                 )?;
             }
@@ -597,6 +663,13 @@ impl WidgetIdVisitor {
         widget: &Widget<'_, Msg>,
         origin: WidgetIdOrigin,
     ) -> WidgetIdResult {
+        if let Widget::DropdownMenu { entries, .. } = widget {
+            self.register_menu_radio_groups(
+                widget.resolved_id(&self.path).unwrap(),
+                entries,
+                origin,
+            )?;
+        }
         let value = widget.dropdown_menu_popup_id(&self.path).unwrap();
         self.insert_subwidget(
             value,

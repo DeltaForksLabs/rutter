@@ -463,7 +463,8 @@ fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<Table
         | Widget::VirtualListWithSelection { .. }
         | Widget::VirtualListContentWithSelection { .. }
         | Widget::VirtualGridWithSelection { .. }
-        | Widget::VirtualGridContentWithSelection { .. } => {}
+        | Widget::VirtualGridContentWithSelection { .. }
+        | Widget::Menubar { .. } => {}
     }
 }
 

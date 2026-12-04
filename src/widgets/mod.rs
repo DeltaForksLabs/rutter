@@ -11,6 +11,7 @@ pub mod combo_box;
 pub(crate) mod counter;
 pub mod dropdown_menu;
 pub mod dynamic_island;
+pub mod menubar;
 pub mod rich_text;
 pub mod search;
 pub mod table;

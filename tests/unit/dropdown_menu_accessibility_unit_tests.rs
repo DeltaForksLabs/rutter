@@ -97,6 +97,45 @@ fn nodes_with_role(update: &TreeUpdate, role: Role) -> Vec<&accesskit::Node> {
 }
 
 #[test]
+fn menubar_radio_group_is_omitted_when_entirely_clipped_and_restores_same_id_on_scroll() {
+    use crate::{MenubarRadioGroup, MenubarRadioItem};
+    let mut entries: Vec<_> = (0..20)
+        .map(|_| DropdownMenuEntry::item("Command", ()))
+        .collect();
+    entries.extend(
+        MenubarRadioGroup::new(
+            7,
+            "Density",
+            1,
+            vec![
+                MenubarRadioItem::new(1, "Normal", ()),
+                MenubarRadioItem::new(2, "Compact", ()),
+            ],
+        )
+        .unwrap()
+        .into_entries(),
+    );
+    let group_id = crate::widgets::menubar::radio_group_id(42, &[], 7);
+    for visible in [false, true] {
+        let mut state = DropdownMenuState::default();
+        state.open_at_index(Some(if visible { 21 } else { 0 }));
+        let widget = Widget::dropdown_menu("Actions", entries.clone(), trigger_style()).with_id(42);
+        let update = build_update(widget, WidgetState::DropdownMenu(state), None);
+        let group = update.nodes.iter().find(|(id, _)| id.0 == group_id);
+        assert_eq!(group.is_some(), visible);
+        assert_eq!(
+            nodes_with_role(&update, Role::MenuItemRadio).len(),
+            if visible { 2 } else { 0 }
+        );
+        if let Some((_, group)) = group {
+            assert_eq!(group.label(), Some("Density"));
+            assert_eq!(group.children().len(), 2);
+            assert!(group.bounds().unwrap().height() > 0.0);
+        }
+    }
+}
+
+#[test]
 fn native_dropdown_accessibility_uses_configured_scrolled_bounds_outside_parent() {
     use crate::widgets::dropdown_menu::{
         build_native_menu_surfaces, resolve_native_menu_surfaces, row_rect,

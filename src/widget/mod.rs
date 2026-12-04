@@ -572,6 +572,10 @@ pub(crate) enum WidgetIdTag {
     Breadcrumb = 51,
     BreadcrumbItem = 52,
     BreadcrumbOverflow = 53,
+    Menubar = 54,
+    MenubarMenu = 55,
+    MenubarRadioGroup = 56,
+    MenubarScroll = 57,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1097,6 +1101,12 @@ pub enum Widget<'a, Msg> {
         id: u64,
         model: crate::BreadcrumbModel<'a, Msg>,
         options: crate::BreadcrumbOptions<'a>,
+        style: Style,
+    },
+    Menubar {
+        id: u64,
+        model: crate::MenubarModel<'a, Msg>,
+        options: crate::MenubarOptions<'a>,
         style: Style,
     },
     Popover {
@@ -3129,6 +3139,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             | Self::ContextMenu { id: slot, .. }
             | Self::DropdownMenu { id: slot, .. }
             | Self::Breadcrumb { id: slot, .. }
+            | Self::Menubar { id: slot, .. }
             | Self::Popover { id: slot, .. }
             | Self::CarouselViewWith { id: slot, .. }
             | Self::InteractiveCarouselViewWith { id: slot, .. }
@@ -3248,6 +3259,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             Self::ContextMenu { id, .. } => (Some(*id), WidgetIdTag::ContextMenu, "ContextMenu"),
             Self::DropdownMenu { id, .. } => (Some(*id), WidgetIdTag::DropdownMenu, "DropdownMenu"),
             Self::Breadcrumb { id, .. } => (Some(*id), WidgetIdTag::Breadcrumb, "Breadcrumb"),
+            Self::Menubar { id, .. } => (Some(*id), WidgetIdTag::Menubar, "Menubar"),
             Self::Popover { id, .. } => (Some(*id), WidgetIdTag::Popover, "Popover"),
             Self::CarouselView { id, .. } | Self::CarouselViewWith { id, .. } => {
                 (Some(*id), WidgetIdTag::CarouselView, "CarouselView")

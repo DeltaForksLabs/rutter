@@ -65,6 +65,8 @@ mod breadcrumb_tests;
 mod captured_composed_tests;
 #[cfg(test)]
 mod captured_native_tests;
+#[cfg(test)]
+mod menubar_tests;
 
 #[cfg(test)]
 mod captured_search_tests;
@@ -87,6 +89,7 @@ mod input_navigation_tests;
     reason = "Runner regressions reuse page composition, not every layout helper"
 )]
 mod layout;
+mod menubar;
 #[cfg(all(test, target_os = "linux"))]
 mod native_integration;
 mod native_menu;
@@ -1191,10 +1194,19 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                     return;
                 }
 
+                if search_overlay_hit.is_none()
+                    && select_overlay_hit.is_none()
+                    && popover_overlay_hit.is_none()
+                    && self.menubar_scroll_click(&hit, dropdown_menu_overlay_hit.as_ref(), button)
+                {
+                    return;
+                }
+
                 if let Some(dropdown_hit) = dropdown_menu_overlay_hit {
                     self.close_all_selects();
                     let route_through_dropdown = button == MouseButton::Right
-                        || !matches!(dropdown_hit, DropdownMenuOverlayHit::Trigger { .. });
+                        || (!self.menubar_sibling_click(&hit, &dropdown_hit)
+                            && !matches!(dropdown_hit, DropdownMenuOverlayHit::Trigger { .. }));
                     if route_through_dropdown {
                         let consumed = self.handle_dropdown_pointer_hit(dropdown_hit, button);
                         if consumed {
@@ -1390,6 +1402,11 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                         HitResult::DropdownMenuToggle(id) => {
                             if button == winit::event::MouseButton::Left {
                                 self.toggle_dropdown_menu(id, false);
+                            }
+                        }
+                        HitResult::MenubarScroll { owner, forward } => {
+                            if button == MouseButton::Left {
+                                self.scroll_menubar(owner, forward);
                             }
                         }
                         HitResult::SelectOption { id, index } => {
@@ -2031,6 +2048,11 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn focus_widget(&mut self, focus_id: Option<u64>) {
+        self.focus_widget_with_reveal(focus_id, true);
+    }
+
+    fn focus_widget_with_reveal(&mut self, focus_id: Option<u64>, reveal: bool) {
+        self.menubar_focus_changed(focus_id, reveal);
         let retained_menu = focus_id
             .and_then(|id| self.dropdown_focus_target(id))
             .map(|(id, _)| id);
@@ -2070,7 +2092,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         }
 
         self.engine.focused_widget_id = focus_id;
-        self.engine.pending_focus_reveal = focus_id.is_some();
+        self.engine.pending_focus_reveal = reveal && focus_id.is_some();
         if let Some(id) = focus_id {
             if self.engine.runtime_caches.inputs.contains_key(&id) {
                 self.engine.ensure_input_state(id);
@@ -3006,6 +3028,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
 
     fn handle_key(&mut self, key: &Key, repeat: bool) {
         if self.handle_context_menu_key(key) {
+            return;
+        }
+        if self.handle_menubar_key(key) {
             return;
         }
         if self.engine.focused_widget_id.is_none() && self.handle_scroll_navigation_key(key) {

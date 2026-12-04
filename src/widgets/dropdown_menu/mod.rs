@@ -6,7 +6,7 @@ mod model;
 mod runtime;
 mod state;
 
-pub use model::{DropdownMenuEntry, DropdownMenuEntryKind};
+pub use model::{DropdownMenuDecoration, DropdownMenuEntry, DropdownMenuEntryKind};
 pub use state::DropdownMenuState;
 
 /// Own only presentation structure so portals can outlive reconstructed items.
@@ -60,6 +60,10 @@ pub(crate) fn display_entries<'a, Msg>(
                 key: *key,
             },
             DropdownMenuEntry::Separator => DropdownMenuEntry::Separator,
+            DropdownMenuEntry::Decorated { entry, decoration } => DropdownMenuEntry::Decorated {
+                entry: Box::new(display_entries(std::slice::from_ref(entry.as_ref())).remove(0)),
+                decoration: decoration.clone(),
+            },
         })
         .collect()
 }

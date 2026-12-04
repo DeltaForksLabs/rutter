@@ -41,7 +41,25 @@ pub(crate) fn estimate_level_width<Entry: DropdownMenuEntryAccess>(entries: &[En
         .filter_map(DropdownMenuEntryAccess::entry_label)
         .map(estimated_label_width)
         .fold(0.0_f32, f32::max);
-    (label_width + ITEM_INLINE_SPACE).max(MIN_WIDTH)
+    let icons = if entries.iter().any(|entry| entry.entry_svg_icon().is_some()) {
+        24.0
+    } else {
+        0.0
+    };
+    let shortcuts = entries
+        .iter()
+        .filter_map(DropdownMenuEntryAccess::entry_shortcut_label)
+        .map(estimated_label_width)
+        .fold(0.0_f32, f32::max);
+    (label_width
+        + ITEM_INLINE_SPACE
+        + icons
+        + if shortcuts > 0.0 {
+            shortcuts + 16.0
+        } else {
+            0.0
+        })
+    .max(MIN_WIDTH)
 }
 
 fn estimated_label_width(label: &str) -> f32 {

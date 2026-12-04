@@ -6,7 +6,8 @@
 use skia_safe::{Canvas, Font, Paint, Rect};
 
 use super::ImageRenderCache;
-use super::text::{draw_single_line_text, measure_single_line_text};
+use super::RichTextRenderer;
+use super::text::measure_single_line_text;
 use crate::i18n::LayoutDirection;
 use crate::theme::Theme;
 use crate::widgets::dropdown_menu::{DropdownMenuEntryAccess, DropdownMenuEntryKind};
@@ -28,25 +29,53 @@ pub(crate) struct MenuColumns {
     command_width: f32,
     shortcut_width: f32,
     end_padding: f32,
+    icon_offset: f32,
 }
 
 impl MenuColumns {
     pub(crate) fn measure<Entry: DropdownMenuEntryAccess>(entries: &[Entry], font: &Font) -> Self {
         let paint = Paint::default();
+        Self::measure_widths(entries, |text| measure_single_line_text(font, text, &paint))
+    }
+
+    pub(crate) fn measure_shaped<Entry: DropdownMenuEntryAccess>(
+        entries: &[Entry],
+        renderer: &RichTextRenderer,
+        font_size: f32,
+        direction: LayoutDirection,
+    ) -> Self {
+        Self::measure_widths(entries, |text| {
+            renderer
+                .measure_single_line(text, font_size, direction)
+                .width
+        })
+    }
+
+    fn measure_widths<Entry: DropdownMenuEntryAccess>(
+        entries: &[Entry],
+        measure: impl Fn(&str) -> f32,
+    ) -> Self {
         let mut columns = Self {
             command_width: 0.0,
             shortcut_width: 0.0,
             end_padding: LABEL_END,
+            icon_offset: if entries.iter().any(|entry| entry.entry_svg_icon().is_some())
+                && entries.iter().any(|entry| {
+                    matches!(
+                        entry.entry_kind(),
+                        DropdownMenuEntryKind::Checkbox | DropdownMenuEntryKind::Radio
+                    )
+                }) {
+                24.0
+            } else {
+                0.0
+            },
         };
         for entry in entries {
             if let Some(label) = entry.entry_label() {
-                columns.command_width = columns
-                    .command_width
-                    .max(measure_single_line_text(font, label, &paint));
+                columns.command_width = columns.command_width.max(measure(label));
                 if let Some(shortcut) = entry.entry_shortcut_label() {
-                    columns.shortcut_width = columns
-                        .shortcut_width
-                        .max(measure_single_line_text(font, shortcut, &paint));
+                    columns.shortcut_width = columns.shortcut_width.max(measure(shortcut));
                 }
                 if entry.entry_kind() == DropdownMenuEntryKind::Submenu {
                     columns.end_padding = SUBMENU_END;
@@ -63,11 +92,25 @@ impl MenuColumns {
             0.0
         };
         // The extra padding leaves room for scrollbars without changing columns.
-        LABEL_START + self.command_width + gap + self.shortcut_width + self.end_padding + 8.0
+        LABEL_START
+            + self.icon_offset
+            + self.command_width
+            + gap
+            + self.shortcut_width
+            + self.end_padding
+            + 8.0
     }
 
-    fn clips(self, rect: Rect, direction: LayoutDirection, submenu: bool) -> (Rect, Option<Rect>) {
-        if self.shortcut_width == 0.0 && rect.width() >= LABEL_START + SUBMENU_END {
+    pub(crate) fn clips(
+        self,
+        rect: Rect,
+        direction: LayoutDirection,
+        submenu: bool,
+    ) -> (Rect, Option<Rect>) {
+        if self.shortcut_width == 0.0
+            && self.icon_offset == 0.0
+            && rect.width() >= LABEL_START + SUBMENU_END
+        {
             return (dropdown_entry_label_clip(rect, direction, submenu), None);
         }
         let end = if self.shortcut_width > 0.0 {
@@ -77,7 +120,8 @@ impl MenuColumns {
         } else {
             LABEL_END
         };
-        let available = (rect.width() - LABEL_START - end).max(0.0);
+        let start_padding = LABEL_START + self.icon_offset;
+        let available = (rect.width() - start_padding - end).max(0.0);
         // In constrained panels preserve a usable command column. Very narrow
         // panels suppress shortcuts rather than overlaying the label or icon.
         let shortcut_width = if available >= self.command_width + COLUMN_GAP + self.shortcut_width {
@@ -95,14 +139,14 @@ impl MenuColumns {
         let command_width = (available - shortcut_width - gap).max(0.0);
         let (command, shortcut) = match direction {
             LayoutDirection::Ltr => {
-                let start = (rect.left + LABEL_START).min(rect.right);
+                let start = (rect.left + start_padding).min(rect.right);
                 let command = Rect::from_xywh(start, rect.top, command_width, rect.height());
                 let shortcut =
                     Rect::from_xywh(command.right + gap, rect.top, shortcut_width, rect.height());
                 (command, shortcut)
             }
             LayoutDirection::Rtl => {
-                let start = (rect.right - LABEL_START).max(rect.left);
+                let start = (rect.right - start_padding).max(rect.left);
                 let command = Rect::from_xywh(
                     start - command_width,
                     rect.top,
@@ -139,16 +183,18 @@ pub(crate) fn context_panel_width<Msg>(
     entries: &[crate::ContextMenuEntry<'_, Msg>],
     font: &Font,
 ) -> f32 {
+    // Keep the legacy outer-panel estimate stable for paint/hit/native callers.
+    // Actual text columns use shaped metrics and ellipsize within that allocation.
     MenuColumns::measure(entries, font).width()
 }
 
 pub(crate) struct MenuRowPainter<'a> {
     pub(crate) canvas: &'a Canvas,
-    pub(crate) font: &'a Font,
+    pub(crate) font_size: f32,
     pub(crate) theme: &'a Theme,
     pub(crate) direction: LayoutDirection,
     pub(crate) columns: MenuColumns,
-    pub(crate) image_cache: Option<&'a mut ImageRenderCache>,
+    pub(crate) image_cache: &'a mut ImageRenderCache,
     pub(crate) scale: f32,
 }
 
@@ -183,39 +229,34 @@ impl MenuRowPainter<'_> {
         if clip.width() <= 0.0 {
             return;
         }
-        let mut paint = Paint::default();
-        paint.set_color(color).set_anti_alias(true);
-        let width = measure_single_line_text(self.font, text, &paint);
-        let x = match (self.direction, alignment) {
-            (LayoutDirection::Ltr, TextAlignment::InlineStart)
-            | (LayoutDirection::Rtl, TextAlignment::InlineEnd) => clip.left,
-            (LayoutDirection::Rtl, TextAlignment::InlineStart)
-            | (LayoutDirection::Ltr, TextAlignment::InlineEnd) => clip.right - width,
+        let alignment = match alignment {
+            TextAlignment::InlineStart => skia_safe::textlayout::TextAlign::Start,
+            TextAlignment::InlineEnd => skia_safe::textlayout::TextAlign::End,
         };
-        self.canvas.save();
-        self.canvas.clip_rect(clip, None, true);
-        draw_single_line_text(
-            self.canvas,
-            text,
-            (x, clip.center_y() + self.theme.font_body / 3.0),
-            self.font,
-            &paint,
-        );
-        self.canvas.restore();
+        self.image_cache
+            .rich_text_renderer()
+            .draw_single_line_aligned(
+                self.canvas,
+                text,
+                self.font_size,
+                clip,
+                color,
+                self.direction,
+                alignment,
+            );
     }
 
     fn draw_icon<Entry: DropdownMenuEntryAccess>(&mut self, rect: Rect, entry: &Entry) {
         // Full-size icons need both the start gutter and the trailing controls.
-        if rect.width() < LABEL_START + SUBMENU_END {
+        if rect.width() < LABEL_START + self.columns.icon_offset + SUBMENU_END {
             return;
         }
-        let (Some(svg), Some(cache)) = (entry.entry_svg_icon(), self.image_cache.as_deref_mut())
-        else {
+        let Some(svg) = entry.entry_svg_icon() else {
             return;
         };
         let x = match self.direction {
-            LayoutDirection::Ltr => rect.left + 7.0,
-            LayoutDirection::Rtl => rect.right - 7.0 - ICON_SIZE,
+            LayoutDirection::Ltr => rect.left + 7.0 + self.columns.icon_offset,
+            LayoutDirection::Rtl => rect.right - 7.0 - self.columns.icon_offset - ICON_SIZE,
         };
         self.canvas.save();
         self.canvas
@@ -230,7 +271,7 @@ impl MenuRowPainter<'_> {
             (ICON_SIZE, ICON_SIZE),
             0.0,
             self.scale,
-            cache,
+            self.image_cache,
         );
         if entry.entry_is_disabled() {
             self.canvas.restore();

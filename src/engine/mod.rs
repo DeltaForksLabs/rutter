@@ -10,6 +10,7 @@ pub mod cursor;
 mod dropdown_menu_runtime;
 pub mod gpu;
 pub(crate) mod grid_geometry;
+mod menubar_runtime;
 pub mod multi_runner;
 pub mod run_error;
 pub mod runner;
@@ -362,7 +363,9 @@ fn collect_overlay_focus_scope<Msg>(
 fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path: &mut Vec<usize>) {
     match widget {
         Widget::Disabled { .. } => {}
-        Widget::Breadcrumb { .. } => out.push(widget.resolved_id(path).unwrap()),
+        Widget::Breadcrumb { .. } | Widget::Menubar { .. } => {
+            out.push(widget.resolved_id(path).unwrap())
+        }
         Widget::Button { .. }
         | Widget::ButtonContent { .. }
         | Widget::Checkbox { .. }
@@ -501,6 +504,9 @@ fn expand_breadcrumb_focus_order<Msg: Clone>(caches: &mut WidgetRuntimeCaches<Ms
         .focus_order
         .iter()
         .flat_map(|id| {
+            if let Some(bar) = caches.menubars.get(id) {
+                return bar.active.into_iter().collect();
+            }
             caches
                 .breadcrumb_focus
                 .get(id)
@@ -859,6 +865,8 @@ struct WidgetRuntimeCaches<Msg: Clone> {
     breadcrumb_focus: HashMap<u64, Vec<u64>>,
     breadcrumb_owners: HashMap<u64, breadcrumb_runtime::BreadcrumbRuntime>,
     breadcrumb_links: HashSet<u64>,
+    menubars: HashMap<u64, menubar_runtime::MenubarRuntime>,
+    menubar_triggers: HashMap<u64, u64>,
     inputs: HashMap<u64, InputRuntime<Msg>>,
     disabled_input_presentations: HashMap<u64, DisabledInputPresentation>,
     buttons: HashMap<u64, Msg>,
@@ -913,6 +921,8 @@ impl<Msg: Clone> Default for WidgetRuntimeCaches<Msg> {
             breadcrumb_focus: HashMap::new(),
             breadcrumb_owners: HashMap::new(),
             breadcrumb_links: HashSet::new(),
+            menubars: HashMap::new(),
+            menubar_triggers: HashMap::new(),
             inputs: HashMap::new(),
             disabled_input_presentations: HashMap::new(),
             buttons: HashMap::new(),
@@ -970,6 +980,8 @@ impl<Msg: Clone> WidgetRuntimeCaches<Msg> {
         self.breadcrumb_focus.clear();
         self.breadcrumb_owners.clear();
         self.breadcrumb_links.clear();
+        self.menubars.clear();
+        self.menubar_triggers.clear();
         self.inputs.clear();
         self.disabled_input_presentations.clear();
         self.buttons.clear();
@@ -1002,7 +1014,38 @@ impl<Msg: Clone> WidgetRuntimeCaches<Msg> {
     }
 }
 
+fn sync_menu_visibility<Msg: Clone>(
+    caches: &mut WidgetRuntimeCaches<Msg>,
+    visibility: crate::render::select_overlay::collector::MenuVisibility<'_>,
+) {
+    caches.visible_dropdown_triggers = visibility
+        .triggers
+        .into_iter()
+        .map(|trigger| trigger.id)
+        .collect();
+    caches.visible_dropdown_menus = visibility
+        .dropdowns
+        .into_iter()
+        .map(|overlay| overlay.id)
+        .collect();
+    caches
+        .viewport_geometry
+        .menubar_controls
+        .retain(|id, _| visibility.menubar_controls.contains(id));
+}
+
 fn runtime_focus_is_live<Msg: Clone>(caches: &WidgetRuntimeCaches<Msg>, id: u64) -> bool {
+    // Pointer overflow scrolling may hide the roving trigger locally. Keep its
+    // keyboard position; the next focus/navigation action reveals it. This local
+    // exception does not retain focus after an ancestor clips out the whole bar.
+    if caches
+        .menubar_triggers
+        .get(&id)
+        .is_some_and(|owner| caches.viewport_geometry.visible_menubars.contains(owner))
+        && caches.focus_order.contains(&id)
+    {
+        return true;
+    }
     if caches.dropdown_menus.contains_key(&id) {
         return caches.visible_dropdown_triggers.contains(&id);
     }
@@ -1161,6 +1204,7 @@ fn widget_state_matches_seed(state: &WidgetState, kind: &str) -> bool {
             | (WidgetState::Search(_), "search")
             | (WidgetState::Search(_), "combo_box")
             | (WidgetState::DropdownMenu(_), "dropdown_menu")
+            | (WidgetState::Menubar(_), "menubar")
             | (WidgetState::Anim(_), "anim")
             | (WidgetState::Tab(_), "tab")
             | (WidgetState::Modal(_), "modal")
@@ -2397,6 +2441,7 @@ impl<A: AppLogic> RutterEngine<A> {
                         has_anim = true;
                         WidgetState::Anim(AnimState::default())
                     }
+                    "menubar" => WidgetState::Menubar(Default::default()),
                     "tab" => WidgetState::Tab(TabState::default()),
                     "modal" => WidgetState::Modal(ModalState::default()),
                     "toast" => WidgetState::Toast(ToastState::new(3000)),
@@ -2766,29 +2811,16 @@ impl<A: AppLogic> RutterEngine<A> {
         expand_breadcrumb_focus_order(&mut self.runtime_cache_scratch);
         let popup_resources =
             crate::render::RichTextResources::new(Some(self.image_cache.rich_text_renderer()));
-        self.runtime_cache_scratch.visible_dropdown_triggers =
-            crate::render::select_overlay::collector::collect_dropdown_triggers_with_resources(
+        let menu_visibility =
+            crate::render::select_overlay::collector::collect_menu_visibility_with_resources(
                 &widget_tree,
                 &self.taffy,
                 root,
                 &self.widget_states,
                 (logical.width as f32, logical.height as f32),
                 &popup_resources,
-            )
-            .into_iter()
-            .map(|trigger| trigger.id)
-            .collect();
-        self.runtime_cache_scratch.visible_dropdown_menus = crate::render::select_overlay::collector::collect_open_dropdown_overlays_with_resources(
-            &widget_tree,
-            &self.taffy,
-            root,
-            &self.widget_states,
-            (logical.width as f32, logical.height as f32),
-            &popup_resources,
-        )
-        .into_iter()
-        .map(|overlay| overlay.id)
-        .collect();
+            );
+        sync_menu_visibility(&mut self.runtime_cache_scratch, menu_visibility);
         self.runtime_cache_scratch.visible_context_menu_owners =
             crate::render::select_overlay::collector::collect_context_menu_owners(
                 &widget_tree,
@@ -2813,15 +2845,22 @@ impl<A: AppLogic> RutterEngine<A> {
             && self
                 .focused_widget_id
                 .is_none_or(|id| !runtime_focus_is_live(&self.runtime_cache_scratch, id));
-        let breadcrumb_focus = breadcrumb_runtime::replacement_focus(
+        let menubar_focus = menubar_runtime::replacement_focus(
             &self.runtime_caches,
             &self.runtime_cache_scratch,
             self.focused_widget_id,
-            &suppressed_dropdowns
-                .union(&changed_dropdowns)
-                .copied()
-                .collect(),
         );
+        let breadcrumb_focus = menubar_focus.or_else(|| {
+            breadcrumb_runtime::replacement_focus(
+                &self.runtime_caches,
+                &self.runtime_cache_scratch,
+                self.focused_widget_id,
+                &suppressed_dropdowns
+                    .union(&changed_dropdowns)
+                    .copied()
+                    .collect(),
+            )
+        });
         if !focus_outside_overlay && let Some(focus) = breadcrumb_focus {
             self.focused_widget_id = Some(focus);
             revealed_scrolls.extend(scroll_runtime::reconcile(
@@ -2933,6 +2972,29 @@ impl<A: AppLogic> RutterEngine<A> {
             self.focused_widget_id,
             reveal,
         );
+        if !self.runtime_caches.dropdown_menus.is_empty() {
+            // Scroll offsets can change without a layout publication. Popup
+            // liveness and overflow actions must use those same live offsets.
+            let resources =
+                crate::render::RichTextResources::new(Some(self.image_cache.rich_text_renderer()));
+            let visibility =
+                crate::render::select_overlay::collector::collect_menu_visibility_with_resources(
+                    &widget,
+                    &self.taffy,
+                    self.last_root_node,
+                    &self.widget_states,
+                    (
+                        size.width as f32 / self.scale_factor,
+                        size.height as f32 / self.scale_factor,
+                    ),
+                    &resources,
+                );
+            sync_menu_visibility(&mut self.runtime_caches, visibility);
+            close_suppressed_dropdowns(
+                &mut self.widget_states,
+                &self.runtime_caches.visible_dropdown_menus,
+            );
+        }
         drop(widget);
         for id in changed {
             self.cancel_smooth_scroll(id);
@@ -2943,10 +3005,31 @@ impl<A: AppLogic> RutterEngine<A> {
 
     fn clear_hidden_focus(&mut self) {
         if self.focused_widget_id.is_some_and(|id| {
+            let trigger = self
+                .runtime_caches
+                .dropdown_menu_items
+                .get(&id)
+                .map_or(id, |item| item.parent_id);
             self.runtime_caches
                 .viewport_geometry
                 .hidden_focus
                 .contains(&id)
+                || self
+                    .runtime_caches
+                    .menubar_triggers
+                    .get(&trigger)
+                    .is_some_and(|owner| {
+                        !self
+                            .runtime_caches
+                            .viewport_geometry
+                            .visible_menubars
+                            .contains(owner)
+                            || (trigger != id
+                                && !self
+                                    .runtime_caches
+                                    .visible_dropdown_menus
+                                    .contains(&trigger))
+                    })
         }) {
             if let Some(id) = self.focused_input_id()
                 && let Some(input) = self.input_states.get_mut(&id)
@@ -3370,6 +3453,16 @@ impl<A: AppLogic> RutterEngine<A> {
                     id,
                     runtime,
                     "dropdown menus",
+                )?;
+            }
+            Widget::Menubar { model, .. } => {
+                menubar_runtime::collect(
+                    runtime_caches,
+                    widget_states,
+                    model,
+                    widget.resolved_id(path).unwrap(),
+                    traversal.node,
+                    sources.taffy,
                 )?;
             }
             Widget::Breadcrumb { model, .. } => {

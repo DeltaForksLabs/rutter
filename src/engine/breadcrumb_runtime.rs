@@ -12,6 +12,7 @@ pub(super) fn needs_item_layout<Msg>(widget: &crate::Widget<'_, Msg>) -> bool {
     use crate::Widget;
     match widget {
         Widget::Breadcrumb { .. }
+        | Widget::Menubar { .. }
         | Widget::InteractiveVirtualListContent { .. }
         | Widget::InteractiveVirtualListContentWith { .. }
         | Widget::InteractiveVirtualGridContent { .. }

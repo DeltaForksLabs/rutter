@@ -63,6 +63,10 @@ pub enum HitResult<Msg> {
     CounterFocus(u64),
     SelectToggle(u64),
     DropdownMenuToggle(u64),
+    MenubarScroll {
+        owner: u64,
+        forward: bool,
+    },
     SelectOption {
         id: u64,
         index: usize,
@@ -811,6 +815,36 @@ fn hit_test_impl<Msg: Clone>(
         Widget::DropdownMenu { .. } => Some(HitResult::DropdownMenuToggle(
             widget.resolved_id(path).unwrap(),
         )),
+        Widget::Menubar { model, .. } => {
+            let owner = widget.resolved_id(path).unwrap();
+            let plan = crate::widgets::menubar::geometry::plan_for_node(
+                taffy,
+                node_id,
+                owner,
+                widget_states,
+            )?;
+            let local = Point::new(mouse.x - abs_pos.x, mouse.y - abs_pos.y);
+            if let Some(control) = plan.scroll.and_then(|scroll| {
+                scroll
+                    .controls
+                    .into_iter()
+                    .find(|control| control.rect.contains(local))
+            }) {
+                // Disabled end controls still consume their safe area.
+                return Some(HitResult::MenubarScroll {
+                    owner,
+                    forward: control.forward,
+                });
+            }
+            let slot = plan
+                .slots
+                .iter()
+                .find(|slot| slot.visible.is_some_and(|rect| rect.contains(local)))?;
+            let menu = &model.menus()[slot.index];
+            menu.is_enabled().then(|| {
+                HitResult::DropdownMenuToggle(crate::widgets::menubar::menu_id(owner, menu.key()))
+            })
+        }
         Widget::Breadcrumb { model, .. } => {
             use crate::widgets::breadcrumb::geometry::{
                 BreadcrumbTarget, plan_for_node, target_entries, target_id,
@@ -1934,6 +1968,16 @@ fn collect_stateful_ids_impl<Msg>(
         }
         Widget::DropdownMenu { .. } => {
             out.push((widget.resolved_id(path).unwrap(), "dropdown_menu"))
+        }
+        Widget::Menubar { model, .. } => {
+            let owner = widget.resolved_id(path).unwrap();
+            out.push((owner, "menubar"));
+            for menu in model.menus() {
+                out.push((
+                    crate::widgets::menubar::menu_id(owner, menu.key()),
+                    "dropdown_menu",
+                ));
+            }
         }
         Widget::Breadcrumb { model, .. } => {
             let owner = widget.resolved_id(path).unwrap();

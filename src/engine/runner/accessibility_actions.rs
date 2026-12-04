@@ -127,6 +127,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn click_accessibility_target(&mut self, target: u64) -> bool {
+        if self.click_menubar_scroll_accessibility(target) {
+            return true;
+        }
         if self
             .dispatch_custom_accessibility_action(target, crate::CustomAccessibilityAction::Click)
         {

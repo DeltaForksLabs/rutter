@@ -19,6 +19,7 @@ pub mod image;
 mod image_cache;
 mod image_headers;
 pub(crate) mod menu_row;
+mod menubar;
 mod overlay_canvas;
 mod overlay_hover;
 pub mod pipeline;
@@ -458,7 +459,7 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
         scale,
         node_layout_direction(taffy, node),
         native_menu,
-        image_cache.rich_text_renderer(),
+        image_cache,
     );
     draw_toast_overlays(canvas, widget, widget_states, font_cache, theme, scale);
     if let Some(context_font) = context_font.as_ref() {
@@ -1187,7 +1188,17 @@ pub(crate) fn draw_native_menu_with_surfaces<Msg>(
                 &RichTextResources::new(Some(image_cache.rich_text_renderer())),
             );
             dropdown_menu_overlay::draw_native_dropdown(
-                canvas, &overlays, id, viewport, mouse, fonts, theme, direction, surfaces,
+                canvas,
+                &overlays,
+                id,
+                viewport,
+                mouse,
+                fonts,
+                theme,
+                direction,
+                surfaces,
+                image_cache,
+                scale,
             );
         }
         NativeMenuKind::Context(id) => {
@@ -2013,6 +2024,26 @@ fn draw_widgets_impl<'w, Msg>(
                 theme,
                 node_layout_direction(taffy, node),
             );
+        }
+        Widget::Menubar { model, .. } => {
+            let owner = resolved_id.unwrap();
+            if let Some(plan) =
+                crate::widgets::menubar::geometry::plan_for_node(taffy, node, owner, widget_states)
+            {
+                menubar::draw(menubar::MenubarPaint {
+                    canvas,
+                    renderer: image_cache.rich_text_renderer(),
+                    model,
+                    plan: &plan,
+                    owner,
+                    focus: focused_id,
+                    mouse: local_mouse,
+                    theme,
+                    direction: node_layout_direction(taffy, node),
+                    effects: shows_interaction_effects,
+                    states: widget_states,
+                });
+            }
         }
         Widget::Breadcrumb { model, options, .. } => {
             if let Some(plan) = crate::widgets::breadcrumb::geometry::plan_for_node(taffy, node) {

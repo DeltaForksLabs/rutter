@@ -140,6 +140,79 @@ fn bounded_single_line_resolves_missing_primary_glyphs_and_shapes_both_scripts()
 }
 
 #[test]
+fn single_line_arabic_fallback_keeps_bidi_independent_of_shortcut_alignment() {
+    use crate::i18n::LayoutDirection;
+    use skia_safe::textlayout::{RectHeightStyle, RectWidthStyle, TextAlign, TypefaceFontProvider};
+    let mut renderer = RichTextRenderer::new();
+    let manager = FontMgr::new();
+    let primary = manager
+        .family_names()
+        .filter_map(|family| manager.match_family_style(&family, FontStyle::normal()))
+        .find(|face| {
+            face.unichar_to_glyph('A' as i32) != 0 && face.unichar_to_glyph('إ' as i32) == 0
+        })
+        .expect("Arabic fallback regression requires a Latin font without Arabic coverage");
+    assert_eq!(primary.unichar_to_glyph('إ' as i32), 0);
+    let mut provider = TypefaceFontProvider::new();
+    provider.register_typeface(primary, "sans-serif");
+    renderer
+        .font_collection
+        .set_asset_font_manager(FontMgr::from(provider));
+    const PREFIX: &str = "Show grid / ";
+    const ARABIC: &str = "إظهار الشبكة";
+    let text = format!("{PREFIX}{ARABIC}");
+    let start = PREFIX.encode_utf16().count();
+    let end = start + ARABIC.encode_utf16().count();
+    for direction in [LayoutDirection::Ltr, LayoutDirection::Rtl] {
+        let measured = renderer.measure_single_line(&text, 14.0, direction);
+        let mut edges = Vec::new();
+        for alignment in [TextAlign::Start, TextAlign::End] {
+            let mut paragraph = renderer.single_line_paragraph_aligned(
+                &text,
+                14.0,
+                Color::BLACK,
+                direction,
+                alignment,
+            );
+            paragraph.layout(400.0);
+            assert_eq!(
+                paragraph.unresolved_glyphs(),
+                Some(0),
+                "Arabic must resolve through fallback rather than .notdef boxes"
+            );
+            assert_eq!(paragraph.line_number(), 1);
+            assert!(!paragraph.did_exceed_max_lines());
+            assert_eq!(measured.width, paragraph.max_intrinsic_width().ceil());
+            let arabic = paragraph.get_rects_for_range(
+                start..end,
+                RectHeightStyle::Tight,
+                RectWidthStyle::Tight,
+            );
+            assert!(!arabic.is_empty());
+            assert!(
+                arabic.iter().all(|run| run.direct == TextDirection::RTL),
+                "inline-end alignment must not reverse the paragraph's bidi runs"
+            );
+            edges.push(arabic[0].rect.left);
+            paragraph.layout(40.0);
+            assert_eq!(paragraph.line_number(), 1);
+            assert!(
+                paragraph.did_exceed_max_lines(),
+                "narrow rows must ellipsize, not wrap"
+            );
+        }
+        assert!(
+            if direction == LayoutDirection::Ltr {
+                edges[0] < edges[1]
+            } else {
+                edges[0] > edges[1]
+            },
+            "start/end alignment follows the base direction without changing text order"
+        );
+    }
+}
+
+#[test]
 fn bounded_single_line_flattens_controls_and_aligns_to_explicit_inline_start() {
     use crate::i18n::LayoutDirection;
     let renderer = RichTextRenderer::new();

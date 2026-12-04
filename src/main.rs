@@ -55,6 +55,8 @@ fn main() {
         "advanced" => widget_examples::advanced_widgets_demo::run(),
         "breadcrumb" => widget_examples::breadcrumb_demo::run(),
         "breadcrumb_rtl" => widget_examples::breadcrumb_demo::run_rtl(),
+        "menubar" => widget_examples::menubar_demo::run(),
+        "menubar_rtl" => widget_examples::menubar_demo::run_rtl(),
         "button_content" => widget_examples::button_content_demo::run(),
         "calendar" => widget_examples::calendar_demo::run(),
         "carousel" => widget_examples::carousel_demo::run(),

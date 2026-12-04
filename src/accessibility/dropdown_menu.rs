@@ -183,7 +183,7 @@ fn collect_items<Msg>(
     surfaces: &[DropdownMenuSurface],
     surface: &DropdownMenuSurface,
 ) -> Vec<NodeId> {
-    entries
+    let items: Vec<_> = entries
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| {
@@ -199,7 +199,75 @@ fn collect_items<Msg>(
                 surface,
             )
         })
-        .collect()
+        .collect();
+    let mut children = Vec::new();
+    let mut groups = std::collections::HashSet::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if !entry.is_focusable() {
+            continue;
+        }
+        let id = access_node_id(crate::widget::resolve_dropdown_item_id(
+            raw_id,
+            &appended_path(&surface.level_path, index),
+        ));
+        if let Some((key, label)) = entry.radio_group() {
+            if !groups.insert(key) {
+                continue;
+            }
+            let members: Vec<_> = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    entry
+                        .radio_group()
+                        .is_some_and(|(candidate, _)| candidate == key)
+                })
+                .map(|(index, _)| {
+                    access_node_id(crate::widget::resolve_dropdown_item_id(
+                        raw_id,
+                        &appended_path(&surface.level_path, index),
+                    ))
+                })
+                .filter(|id| items.contains(id))
+                .collect();
+            if members.is_empty() {
+                continue;
+            }
+            let mut group = Node::new(Role::Group);
+            group.set_label(label);
+            if let Some(bounds) = members
+                .iter()
+                .filter_map(|member| {
+                    builder
+                        .nodes
+                        .iter()
+                        .find(|(id, _)| id == member)
+                        .and_then(|(_, node)| node.bounds())
+                })
+                .reduce(|bounds, next| {
+                    Rect::new(
+                        bounds.x0.min(next.x0),
+                        bounds.y0.min(next.y0),
+                        bounds.x1.max(next.x1),
+                        bounds.y1.max(next.y1),
+                    )
+                })
+            {
+                group.set_bounds(bounds);
+            }
+            group.set_children(members);
+            let group_id = access_node_id(crate::widgets::menubar::radio_group_id(
+                raw_id,
+                &surface.level_path,
+                key,
+            ));
+            builder.nodes.push((group_id, group));
+            children.push(group_id);
+        } else if items.contains(&id) {
+            children.push(id);
+        }
+    }
+    children
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -215,13 +283,13 @@ fn collect_item<Msg>(
     surface: &DropdownMenuSurface,
 ) -> Option<NodeId> {
     let role = entry_role(entry.kind())?;
+    let bounds = clipped_row_rect(surface, level_entries, index)?;
+    if entry.radio_group().is_some() && bounds.is_empty() {
+        return None;
+    }
     let path = appended_path(&surface.level_path, index);
     let id = access_node_id(crate::widget::resolve_dropdown_item_id(raw_id, &path));
-    let mut node = menu_item_node(
-        entry,
-        role,
-        access_rect(clipped_row_rect(surface, level_entries, index)?),
-    );
+    let mut node = menu_item_node(entry, role, access_rect(bounds));
     apply_submenu_expansion(&mut node, entry, state, &path);
     if let Some(submenu_id) =
         collect_submenu(builder, raw_id, root_entries, entry, state, surfaces, &path)

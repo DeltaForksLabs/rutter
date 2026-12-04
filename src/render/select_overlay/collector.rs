@@ -1,7 +1,7 @@
 // Copyright (c) DeltaForks Labs
 // Licensed under the MIT License OR Apache 2.0.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use skia_safe::{Point, Rect as SkiaRect};
 use taffy::prelude::{NodeId, TaffyTree};
@@ -46,6 +46,47 @@ pub(crate) struct DropdownTrigger {
     pub(crate) anchor: SkiaRect,
     pub(crate) visible_anchor: SkiaRect,
     owner: OverlayOwner,
+}
+
+pub(crate) struct MenuVisibility<'entry> {
+    pub(crate) triggers: Vec<DropdownTrigger>,
+    pub(crate) dropdowns: Vec<DropdownOverlay<'entry>>,
+    pub(crate) menubar_controls: HashSet<u64>,
+}
+
+/// Share live clipping and foreground ownership between dispatch and accessibility.
+pub(crate) fn collect_menu_visibility_with_resources<'entry, Msg>(
+    widget: &Widget<'entry, Msg>,
+    taffy: &TaffyTree<RutterContext>,
+    root: NodeId,
+    widget_states: &HashMap<u64, WidgetState>,
+    viewport: (f32, f32),
+    resources: &crate::render::RichTextResources<'_>,
+) -> MenuVisibility<'entry> {
+    let mut collector = SelectOverlayCollector::new(taffy, widget_states, viewport);
+    collector.search_resources = Some(resources);
+    collector.collect_dropdowns = widget_states
+        .values()
+        .any(|state| state.as_dropdown_menu().is_some());
+    collector.visit(widget, root, Point::new(0.0, 0.0));
+    let foreground = collector.top_owner;
+    MenuVisibility {
+        triggers: collector
+            .dropdown_triggers
+            .into_iter()
+            .filter(|trigger| trigger.owner == foreground)
+            .collect(),
+        dropdowns: collector
+            .dropdowns
+            .into_iter()
+            .filter(|overlay| overlay.owner == foreground)
+            .collect(),
+        menubar_controls: collector
+            .menubar_controls
+            .into_iter()
+            .filter_map(|(id, owner)| (owner == foreground).then_some(id))
+            .collect(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -172,6 +213,7 @@ struct SelectOverlayCollector<'tree, 'widget, 'entry, Msg> {
     collect_dropdowns: bool,
     widget_type: std::marker::PhantomData<&'widget Msg>,
     dropdown_triggers: Vec<DropdownTrigger>,
+    menubar_controls: HashMap<u64, OverlayOwner>,
     context_menu_owners: HashMap<u64, OverlayOwner>,
     searches: Vec<SearchOverlay<'entry>>,
     search_context: Option<(&'tree HashMap<u64, InputWidgetState>, Option<u64>)>,
@@ -198,6 +240,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             collect_dropdowns: false,
             widget_type: std::marker::PhantomData,
             dropdown_triggers: Vec::new(),
+            menubar_controls: HashMap::new(),
             context_menu_owners: HashMap::new(),
             searches: Vec::new(),
             search_context: None,
@@ -261,6 +304,42 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             ),
             Widget::DropdownMenu { entries, .. } => {
                 self.capture_dropdown(widget, entries, absolute, size)
+            }
+            Widget::Menubar { model, .. } => {
+                let owner = widget.resolved_id(&self.path).unwrap();
+                if let Some(plan) = crate::widgets::menubar::geometry::plan_for_node(
+                    self.taffy,
+                    node,
+                    owner,
+                    self.widget_states,
+                ) {
+                    if let Some(scroll) = plan.scroll {
+                        for control in scroll.controls {
+                            // Disabled ends still consume pointer hits; action
+                            // exposure separately checks the control's enabled flag.
+                            if self.clip.is_none_or(|clip| {
+                                rects_overlap(control.rect.with_offset(absolute), clip)
+                            }) {
+                                self.menubar_controls.insert(
+                                    crate::widgets::menubar::scroll_id(owner, control.forward),
+                                    self.active_owner,
+                                );
+                            }
+                        }
+                    }
+                    for slot in &plan.slots {
+                        let menu = &model.menus()[slot.index];
+                        if menu.is_enabled()
+                            && let Some(anchor) = slot.visible
+                        {
+                            self.capture_dropdown_at(
+                                crate::widgets::menubar::menu_id(owner, menu.key()),
+                                menu.entries(),
+                                anchor.with_offset(absolute),
+                            );
+                        }
+                    }
+                }
             }
             Widget::Breadcrumb { model, .. } => {
                 use crate::widgets::breadcrumb::geometry::{

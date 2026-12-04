@@ -92,5 +92,6 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         self.searches.append(&mut child.searches);
         self.dropdowns.append(&mut child.dropdowns);
         self.dropdown_triggers.append(&mut child.dropdown_triggers);
+        self.menubar_controls.extend(child.menubar_controls);
     }
 }

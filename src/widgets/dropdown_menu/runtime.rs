@@ -155,6 +155,12 @@ pub(crate) trait DropdownMenuEntryAccess: Sized {
 }
 
 impl<Msg> DropdownMenuEntryAccess for DropdownMenuEntry<'_, Msg> {
+    fn entry_svg_icon(&self) -> Option<&[u8]> {
+        self.svg_icon()
+    }
+    fn entry_shortcut_label(&self) -> Option<&str> {
+        self.shortcut_label()
+    }
     fn entry_checked(&self) -> Option<bool> {
         self.checked()
     }
@@ -295,6 +301,7 @@ fn to_owned_entry<Msg: Clone>(entry: &DropdownMenuEntry<'_, Msg>) -> OwnedDropdo
             key: *key,
         },
         DropdownMenuEntry::Separator => OwnedDropdownMenuEntry::Separator,
+        DropdownMenuEntry::Decorated { entry, .. } => to_owned_entry(entry),
     }
 }
 

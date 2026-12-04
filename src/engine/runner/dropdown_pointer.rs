@@ -158,10 +158,10 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         if let Some(state) = self.dropdown_state_mut(id) {
             state.activate_path(path.clone());
         }
-        self.focus_dropdown_entry_widget(id, &path);
+        self.focus_dropdown_entry_widget(id, &path, true);
     }
 
-    fn focus_dropdown_entry_widget(&mut self, id: u64, path: &[usize]) {
+    fn focus_dropdown_entry_widget(&mut self, id: u64, path: &[usize], reveal: bool) {
         let focus_id = self
             .engine
             .runtime_caches
@@ -178,7 +178,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         {
             return;
         }
-        self.focus_widget(focus_id.or(Some(id)));
+        self.focus_widget_with_reveal(focus_id.or(Some(id)), reveal);
     }
 
     pub(super) fn dropdown_state_mut(
@@ -280,6 +280,13 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             return Ok(DropdownHoverUpdate::default());
         }
         let targets = self.dropdown_cursor_targets(previous_point)?;
+        if !matches!(
+            targets.hover,
+            Some(DropdownMenuOverlayHit::Entry { .. } | DropdownMenuOverlayHit::Surface { .. })
+        ) && self.hover_menubar_sibling()?
+        {
+            return Ok(DropdownHoverUpdate::default());
+        }
         let outcome = match &targets.hover {
             Some(DropdownMenuOverlayHit::Entry { id, path, .. }) => {
                 self.apply_dropdown_hover(*id, path.clone())
@@ -317,7 +324,14 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         if outcome != MenuHoverOutcome::Ignored {
             // Navigation was already updated by hover_entry. Ordinary dropdowns
             // still need input focus/accessibility updates even for a settled row.
-            self.focus_dropdown_entry_widget(id, &path);
+            // Passive movement within an open menubar popup must not undo an
+            // explicit pointer scroll of its partially visible trigger.
+            let reveal = !self
+                .engine
+                .runtime_caches
+                .menubar_triggers
+                .contains_key(&id);
+            self.focus_dropdown_entry_widget(id, &path, reveal);
         }
         outcome
     }

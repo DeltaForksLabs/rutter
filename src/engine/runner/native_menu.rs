@@ -203,7 +203,15 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                 self.engine.image_cache.rich_text_renderer(),
             )),
         );
-        let Some(dropdown) = dropdowns.last() else {
+        // Menubars deliberately share the parent surface so sibling switching
+        // never transfers a native grab/session. Standalone menus keep their policy.
+        let Some(dropdown) = dropdowns.iter().rev().find(|menu| {
+            !self
+                .engine
+                .runtime_caches
+                .menubar_triggers
+                .contains_key(&menu.id)
+        }) else {
             return Ok(NativeMenuRequest::Closed);
         };
         let origin = Point::new(

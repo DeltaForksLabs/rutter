@@ -85,8 +85,7 @@ pub(crate) fn draw_context_menu_with_surfaces<Msg>(
         state: &menu.state,
     };
     let hover = hover_path(content.entries, surfaces, mouse);
-    let mut painter = MenuPainter::new(canvas, font, theme, direction, true);
-    painter.image_cache = Some(image_cache);
+    let mut painter = MenuPainter::new(canvas, font, theme, direction, true, image_cache);
     painter.scale = scale;
     for surface in surfaces {
         painter.draw_surface(&content, surface, hover.as_deref());
@@ -136,7 +135,7 @@ pub(crate) fn draw_dropdown_menu_overlays<'a, Msg>(
     scale: f32,
     direction: LayoutDirection,
     native_menu: Option<NativeMenuKind>,
-    renderer: &super::RichTextRenderer,
+    image_cache: &mut ImageRenderCache,
 ) {
     let viewport = logical_canvas_size(canvas, scale);
     let overlays = collect_open_dropdown_overlays_with_resources(
@@ -145,7 +144,7 @@ pub(crate) fn draw_dropdown_menu_overlays<'a, Msg>(
         root,
         states,
         viewport,
-        &super::RichTextResources::new(Some(renderer)),
+        &super::RichTextResources::new(Some(image_cache.rich_text_renderer())),
     );
     if overlays.is_empty() {
         return;
@@ -166,6 +165,8 @@ pub(crate) fn draw_dropdown_menu_overlays<'a, Msg>(
         fonts,
         theme,
         direction,
+        image_cache,
+        scale,
     );
     canvas.restore();
 }
@@ -181,6 +182,8 @@ pub(crate) fn draw_native_dropdown(
     theme: &Theme,
     direction: LayoutDirection,
     resolved: Option<&[DropdownMenuSurface]>,
+    image_cache: &mut ImageRenderCache,
+    scale: f32,
 ) {
     if let Some(menu) = overlays.iter().find(|menu| menu.id == id) {
         let font = get_cached_font(fonts, "sans-serif", theme.font_body);
@@ -196,7 +199,8 @@ pub(crate) fn draw_native_dropdown(
             entries: &menu.entries,
             state: &menu.state,
         };
-        let mut painter = MenuPainter::new(canvas, &font, theme, direction, true);
+        let mut painter = MenuPainter::new(canvas, &font, theme, direction, true, image_cache);
+        painter.scale = scale;
         for surface in surfaces {
             painter.draw_surface(&content, surface, hover.as_deref());
         }
@@ -348,9 +352,19 @@ fn draw_collected_overlays(
     fonts: &mut FontCache,
     theme: &Theme,
     direction: LayoutDirection,
+    image_cache: &mut ImageRenderCache,
+    scale: f32,
 ) {
     let font = get_cached_font(fonts, "sans-serif", theme.font_body);
-    let mut painter = MenuPainter::new(canvas, &font, theme, direction, shows_interaction_effects);
+    let mut painter = MenuPainter::new(
+        canvas,
+        &font,
+        theme,
+        direction,
+        shows_interaction_effects,
+        image_cache,
+    );
+    painter.scale = scale;
     for menu in overlays {
         painter.draw_menu(menu, viewport, mouse);
     }
@@ -362,7 +376,7 @@ struct MenuPainter<'a> {
     theme: &'a Theme,
     direction: LayoutDirection,
     shows_interaction_effects: bool,
-    image_cache: Option<&'a mut ImageRenderCache>,
+    image_cache: &'a mut ImageRenderCache,
     scale: f32,
 }
 
@@ -373,6 +387,7 @@ impl<'a> MenuPainter<'a> {
         theme: &'a Theme,
         direction: LayoutDirection,
         shows_interaction_effects: bool,
+        image_cache: &'a mut ImageRenderCache,
     ) -> Self {
         Self {
             canvas,
@@ -380,7 +395,7 @@ impl<'a> MenuPainter<'a> {
             theme,
             direction,
             shows_interaction_effects,
-            image_cache: None,
+            image_cache,
             scale: 1.0,
         }
     }
@@ -427,7 +442,12 @@ impl<'a> MenuPainter<'a> {
             return;
         };
         let font = self.font;
-        let columns = MenuColumns::measure(entries, font);
+        let columns = MenuColumns::measure_shaped(
+            entries,
+            self.image_cache.rich_text_renderer(),
+            font.size(),
+            self.direction,
+        );
         for (index, entry) in entries.iter().enumerate() {
             let Some(rect) = row_rect(surface, entries, index) else {
                 continue;
@@ -455,11 +475,11 @@ impl<'a> MenuPainter<'a> {
         self.draw_entry_mark(rect, entry);
         MenuRowPainter {
             canvas: self.canvas,
-            font,
+            font_size: font.size(),
             theme: self.theme,
             direction: self.direction,
             columns,
-            image_cache: self.image_cache.as_deref_mut(),
+            image_cache: self.image_cache,
             scale: self.scale,
         }
         .draw(rect, entry);

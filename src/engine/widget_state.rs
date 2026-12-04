@@ -493,6 +493,7 @@ pub enum WidgetState {
     Modal(ModalState),
     ContextMenu(ContextMenuState),
     DropdownMenu(DropdownMenuState),
+    Menubar(crate::widgets::menubar::MenubarState),
     Popover(PopoverState),
     Tab(TabState),
     Carousel(CarouselState),

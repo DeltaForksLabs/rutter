@@ -427,6 +427,8 @@ cargo run -- vgrid
 cargo run -- popover
 cargo run -- context_menu
 cargo run -- dropdown_menu
+cargo run -- menubar
+cargo run -- menubar_rtl
 cargo run -- calendar
 cargo run -- time
 cargo run -- color_picker
@@ -1629,6 +1631,129 @@ custom-separator, grouped, locally constrained and disabled demonstrations.
 
 **Source compatibility:** `Widget::Breadcrumb` and `RutterContext::Breadcrumb`
 are new public enum variants; downstream exhaustive matches must include them.
+
+### Menubar
+
+`Widget::menubar` creates one horizontal application-menu system, with a single
+roving Tab stop. `MenubarModel::new` requires at least one top-level menu, validates
+unique nonzero top-level keys and nonblank labels, and recursively validates
+explicit entry keys. Individual menus may be empty.
+`MenubarMenu::enabled(false)` keeps an unavailable trigger visible and skips it
+during horizontal keyboard navigation.
+
+```rust
+use rutter::{DropdownMenuEntry as Entry, MenubarMenu, MenubarModel,
+    MenubarOptions, MenubarRadioGroup, MenubarRadioItem, Widget};
+
+let checked = true; // Read these controlled values from application state.
+let density = 1;
+let mut view_entries = vec![Entry::checkbox("Show grid", checked, 10_u8)];
+view_entries.extend(MenubarRadioGroup::new(7, "Density", density, vec![
+    MenubarRadioItem::new(1, "Comfortable", 11),
+    MenubarRadioItem::new(2, "Compact", 12),
+    MenubarRadioItem::disabled(3, "Touch"),
+]).unwrap().into_entries());
+let model = MenubarModel::new(vec![
+    MenubarMenu::new(1, "File", vec![
+        Entry::item("Save", 1).with_shortcut("Ctrl+S"),
+        Entry::submenu("Export", vec![Entry::submenu("Image", vec![
+            Entry::item("PNG", 2), Entry::item("SVG", 3),
+        ])]),
+    ]),
+    MenubarMenu::new(2, "View", view_entries),
+]).unwrap();
+let bar = Widget::menubar(model,
+    MenubarOptions::default().with_label("Editor commands"),
+    Default::default()).with_id(940);
+```
+
+- **Controlled items:** the checkbox-item equivalent (`MenubarCheckboxItem`) is
+  `DropdownMenuEntry::checkbox`; update application state when its message arrives
+  and rebuild the model. `MenubarRadioGroup` accepts one selected member key and
+  `MenubarRadioItem`s, enforcing exactly one selection, including disabled selected
+  members. `into_entries()` preserves the group's identity and accessible label.
+  Keep its returned entries contiguous: inserting a command, separator or another
+  group between members is rejected with `MenubarError::InvalidRadioGroup`.
+  Separate groups in the same level need distinct group keys; nested levels may
+  reuse a group key independently. Entirely clipped groups are omitted from the
+  accessible popup and restore the same identity when scrolled into view. Changing a message
+  uses the latest publication; paint-only portal copies never retain actions.
+- **Nested composition:** `DropdownMenuEntry::submenu(label, entries)` combines
+  the `MenubarSub`, `MenubarSubTrigger` and `MenubarSubContent` roles in one owned,
+  recursive Rust value. Submenus may nest to multiple levels. Commands, separators,
+  disabled items and the existing checkbox/radio constructors are shared with
+  DropdownMenu. Repeated identical commands should have distinct `.with_key(...)`
+  identities.
+- **Icons:** `.with_svg_icon(svg_bytes)` adds a decorative 16px SVG using the
+  existing image cache. Selection marks have a separate column; icons, labels,
+  shortcut hints and submenu arrows mirror in RTL. `.with_shortcut(...)` is a
+  display hint; applications register the actual shortcut. Existing entry struct
+  literals remain valid.
+- **Text:** popup labels and shortcut hints use shaped paragraphs with font fallback
+  and mixed-script bidi handling. Commands align inline-start and shortcut hints
+  inline-end without changing text direction. Narrow columns ellipsize within
+  their bounds, retaining full accessible labels. As with rich text, the system
+  must provide fonts covering the requested scripts; Rutter does not bundle fonts.
+- **Keyboard:** Tab/Shift+Tab enters or exits the entire bar. Left/Right moves
+  visually, mirrored by the application locale; Home/End selects the logical
+  first/last enabled trigger. Enter, Space or Down opens at the first item; Up
+  opens at the last. An open submenu consumes its inline-forward arrow before
+  switching top-level menus; inline-backward collapses a nested level. Remaining
+  horizontal arrows switch top-level menus. Escape collapses one submenu, then
+  closes the root and restores its trigger. Disabled popup entries retain the
+  shared menu's focusable-but-inactive policy.
+- **Pointer:** clicking toggles the active trigger or switches to its sibling.
+  Hover switches siblings only while a menu is open. Outside dismissal consumes
+  the click. Overflow adds visible previous/next inline scroll buttons. Clicking
+  them moves one trigger-viewport width without changing the active menu or opening
+  a popup. Scrolling an open trigger completely out of view dismisses its popup,
+  restoring its roving trigger focus without undoing the scroll. Popup bodies
+  retain pointer priority; scroll-button clicks consume the event, including at
+  disabled endpoints. Passive popup-row hover preserves the pointer-selected
+  horizontal offset; explicit keyboard/accessibility navigation still reveals
+  the trigger. Popup row scrolling and nested navigation use the shared engine.
+- **Responsive layout:** measured natural-width triggers stay in one bounded
+  horizontal viewport. Only overflowing bars reserve two compact 24px inline
+  controls (mirrored in RTL), leaving a 32px trigger viewport even at 80px.
+  The retained offset is bounded; all menus remain pointer-reachable, including
+  labels longer than the viewport. Keyboard focus reveals its selected trigger,
+  and model reorder/removal/disable reconciles selection and reveal in the same
+  publication. Scroll buttons expose accessible button click actions without
+  extra document Tab stops; trigger paint, hit regions and anchors exclude their
+  safe areas. Closed bars do not intercept wheel scrolling from their container.
+  Triggers are not wrapped or squeezed into tiny targets.
+  Text beyond that viewport is deliberately clipped, with complete accessible
+  names. Each bar uses its own content-box width and padding. Fixed zero-size
+  allocations remove invisible targets; ancestor scrolling remains revealable.
+- **Accessibility and virtualization:** AccessKit exposes a horizontal `MenuBar`,
+  `MenuItem` triggers with expanded/controls metadata, check/radio item states and
+  labeled radio groups. Keyed list, grid and carousel cells use scoped stable IDs,
+  item-local geometry and shared renderer resources. Popup anchors follow live
+  ancestor offsets; removed or disabled items reject stale accessibility actions.
+  Scrolling the whole bar out of view closes its popup and clears popup-row focus,
+  even without relayout; restoring visibility does not reopen it. Overflow actions
+  respect the same foreground modal/dialog/popover scope as menu triggers, so
+  stale background control IDs cannot scroll a covered bar.
+  `rutter::menubar::menu_id(owner, key)` resolves a top-level trigger ID.
+
+**Popup design:** Menubar menus intentionally use the shared **in-surface
+overlay** portal, bounded by their containing window. They do not request native
+popup surfaces: sibling switching belongs to one parent input/focus session.
+This is an explicit widget policy, independent of native-popup availability.
+Standalone DropdownMenu and Breadcrumb menus keep their existing native routing.
+
+Run `cargo run -- menubar` or `cargo run -- menubar_rtl` for controlled checkbox
+and density choices, SVG icons, two nested submenu levels, disabled states,
+theme switching and a locally constrained bar. Source:
+`examples/widgets/menubar_demo.rs`.
+
+**Source compatibility:** exhaustive matches must account for the new
+`Widget::Menubar`, `RutterContext::Menubar`, `WidgetState::Menubar` and
+`DropdownMenuEntry::Decorated` variants, plus `HitResult::MenubarScroll` for
+consumers matching public hit-test results. Decoration delegates semantic kind,
+identity, activation and submenu paths to its enclosed entry; it adds no menu
+navigation level. No dependency, stored-data migration or version change is
+required by this unreleased feature.
 
 ### DropdownMenu
 

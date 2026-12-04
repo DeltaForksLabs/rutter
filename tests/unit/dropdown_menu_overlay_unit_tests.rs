@@ -176,10 +176,325 @@ fn raster_draw_changes_pixels_inside_menu_surface() {
         &mut fonts,
         &Theme::light(),
         LayoutDirection::Ltr,
+        &mut ImageRenderCache::default(),
+        1.0,
     );
 
     let point = (menu_rect.left as i32 + 2, menu_rect.top as i32 + 2);
     assert_ne!(surface.peek_pixels().unwrap().get_color(point), Color::RED);
+}
+
+#[test]
+fn menu_popup_text_matches_shaped_reference_instead_of_missing_glyph_boxes() {
+    use skia_safe::{FontMgr, FontStyle};
+    let manager = FontMgr::new();
+    let latin_only = manager
+        .family_names()
+        .filter_map(|family| manager.match_family_style(&family, FontStyle::normal()))
+        .find(|face| {
+            face.unichar_to_glyph('A' as i32) != 0 && face.unichar_to_glyph('إ' as i32) == 0
+        })
+        .expect("menu fallback regression requires a Latin font without Arabic coverage");
+    assert_eq!(latin_only.unichar_to_glyph('إ' as i32), 0);
+    const LABEL: &str = "Show grid / إظهار الشبكة";
+    let entries =
+        vec![DropdownMenuEntry::checkbox(LABEL, true, NonClone).with_shortcut("Ctrl+G / شبكة")];
+    for direction in [LayoutDirection::Ltr, LayoutDirection::Rtl] {
+        for width in [320.0, 800.0] {
+            for scale in [1.0, 1.5, 2.0] {
+                for theme in [Theme::light(), Theme::dark()] {
+                    for native in [false, true] {
+                        let viewport = (width, 120.0);
+                        let mut state = DropdownMenuState::default();
+                        state.open_at_index(None);
+                        let menu = overlay(&entries, state);
+                        let panels = overlay_surfaces(&menu, viewport, direction);
+                        let row = row_rect(&panels[0], &entries, 0).unwrap();
+                        let mut fonts = HashMap::from([(
+                            ("sans-serif".to_owned(), theme.font_body.to_bits()),
+                            Font::new(latin_only.clone(), theme.font_body),
+                        )]);
+                        let mut cache = ImageRenderCache::default();
+                        let renderer_constructions =
+                            crate::render::RichTextRenderer::construction_count();
+                        let mut actual = surfaces::raster_n32_premul((
+                            (width * scale) as i32,
+                            (120.0 * scale) as i32,
+                        ))
+                        .unwrap();
+                        actual.canvas().clear(theme.surface);
+                        actual.canvas().scale((scale, scale));
+                        if native {
+                            draw_native_dropdown(
+                                actual.canvas(),
+                                &[menu],
+                                42,
+                                viewport,
+                                Point::new(-1.0, -1.0),
+                                &mut fonts,
+                                &theme,
+                                direction,
+                                Some(&panels),
+                                &mut cache,
+                                scale,
+                            );
+                        } else {
+                            draw_collected_overlays(
+                                actual.canvas(),
+                                &[menu],
+                                viewport,
+                                Point::new(-1.0, -1.0),
+                                false,
+                                &mut fonts,
+                                &theme,
+                                direction,
+                                &mut cache,
+                                scale,
+                            );
+                        }
+                        assert_eq!(
+                            crate::render::RichTextRenderer::construction_count(),
+                            renderer_constructions,
+                            "menu rows must reuse the retained renderer, not rediscover fonts per row"
+                        );
+                        let columns = MenuColumns::measure_shaped(
+                            &entries,
+                            cache.rich_text_renderer(),
+                            theme.font_body,
+                            direction,
+                        );
+                        let (command, shortcut) = columns.clips(row, direction, false);
+                        let mut expected = surfaces::raster_n32_premul((
+                            (width * scale) as i32,
+                            (120.0 * scale) as i32,
+                        ))
+                        .unwrap();
+                        expected.canvas().clear(theme.surface);
+                        expected.canvas().scale((scale, scale));
+                        for (text, bounds, color, align) in [
+                            (
+                                LABEL,
+                                command,
+                                theme.on_surface,
+                                skia_safe::textlayout::TextAlign::Start,
+                            ),
+                            (
+                                "Ctrl+G / شبكة",
+                                shortcut.unwrap(),
+                                Theme::alpha(theme.on_surface, 160),
+                                skia_safe::textlayout::TextAlign::End,
+                            ),
+                        ] {
+                            paint_shaped_menu_reference(
+                                expected.canvas(),
+                                text,
+                                bounds,
+                                theme.font_body,
+                                color,
+                                direction,
+                                align,
+                            );
+                            let actual_pixels = actual.peek_pixels().unwrap();
+                            let expected_pixels = expected.peek_pixels().unwrap();
+                            let mut ink = 0;
+                            for y in (bounds.top * scale).ceil() as i32
+                                ..(bounds.bottom * scale).floor() as i32
+                            {
+                                for x in (bounds.left * scale).ceil() as i32
+                                    ..(bounds.right * scale).floor() as i32
+                                {
+                                    let pixel = expected_pixels.get_color((x, y));
+                                    ink += usize::from(pixel != theme.surface);
+                                    assert_eq!(
+                                        actual_pixels.get_color((x, y)),
+                                        pixel,
+                                        "menu text must match shaped fallback (native={native}, direction={direction:?}, width={width}, scale={scale}, text={text}, x={x}, y={y})"
+                                    );
+                                }
+                            }
+                            assert!(
+                                ink > 0,
+                                "reference text must paint, not pass on an empty crop"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn paint_shaped_menu_reference(
+    canvas: &Canvas,
+    text: &str,
+    bounds: SkiaRect,
+    font_size: f32,
+    color: Color,
+    direction: LayoutDirection,
+    align: skia_safe::textlayout::TextAlign,
+) {
+    use skia_safe::textlayout::{
+        FontCollection, ParagraphBuilder, ParagraphStyle, TextDirection, TextStyle,
+    };
+    let mut collection = FontCollection::new();
+    collection.set_default_font_manager(skia_safe::FontMgr::new(), Some("sans-serif"));
+    let mut text_style = TextStyle::new();
+    text_style
+        .set_font_families(&["sans-serif"])
+        .set_font_size(font_size)
+        .set_color(color);
+    let mut style = ParagraphStyle::new();
+    style
+        .set_text_style(&text_style)
+        .set_max_lines(1)
+        .set_ellipsis("…")
+        .set_text_align(align)
+        .set_text_direction(if direction == LayoutDirection::Ltr {
+            TextDirection::LTR
+        } else {
+            TextDirection::RTL
+        });
+    let mut paragraph = ParagraphBuilder::new(&style, collection)
+        .add_text(text)
+        .build();
+    paragraph.layout(bounds.width());
+    assert_eq!(
+        paragraph.unresolved_glyphs(),
+        Some(0),
+        "install an Arabic fallback font to exercise this regression without .notdef glyphs"
+    );
+    assert_eq!(paragraph.line_number(), 1);
+    canvas.save();
+    canvas.clip_rect(bounds, None, false);
+    paragraph.paint(
+        canvas,
+        (
+            bounds.left,
+            bounds.top + ((bounds.height() - paragraph.height()) / 2.0).max(0.0),
+        ),
+    );
+    canvas.restore();
+}
+
+#[test]
+fn menubar_popup_icons_and_selection_marks_use_separate_mirrored_columns_in_overlay_and_native_paint()
+ {
+    const SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="#ff0000" d="M0 0h16v16H0z"/></svg>"##;
+    let entries = vec![
+        DropdownMenuEntry::checkbox("Localized grid / إظهار الشبكة", true, NonClone)
+            .with_svg_icon(SVG)
+            .with_shortcut("Ctrl+G"),
+        DropdownMenuEntry::disabled_radio("Disabled density", true).with_svg_icon(SVG),
+        DropdownMenuEntry::submenu("Nested", vec![DropdownMenuEntry::item("Child", NonClone)])
+            .with_svg_icon(SVG),
+    ];
+    for direction in [LayoutDirection::Ltr, LayoutDirection::Rtl] {
+        for width in [320.0, 800.0] {
+            for scale in [1.0, 1.5, 2.0] {
+                for theme in [Theme::light(), Theme::dark()] {
+                    for native in [false, true] {
+                        let viewport = (width, 120.0);
+                        let mut state = DropdownMenuState::default();
+                        state.open_at_index(None);
+                        let menu = overlay(&entries, state);
+                        let surfaces = overlay_surfaces(&menu, viewport, direction);
+                        let row = row_rect(&surfaces[0], &entries, 0).unwrap();
+                        let panel = surfaces[0].rect;
+                        let mut output = surfaces::raster_n32_premul((
+                            (width * scale) as i32,
+                            (120.0 * scale) as i32,
+                        ))
+                        .unwrap();
+                        let canvas = output.canvas();
+                        canvas.clear(Color::MAGENTA);
+                        canvas.scale((scale, scale));
+                        let mut fonts = HashMap::new();
+                        let mut cache = ImageRenderCache::default();
+                        if native {
+                            draw_native_dropdown(
+                                canvas,
+                                &[menu],
+                                42,
+                                viewport,
+                                Point::new(-1.0, -1.0),
+                                &mut fonts,
+                                &theme,
+                                direction,
+                                Some(&surfaces),
+                                &mut cache,
+                                scale,
+                            );
+                        } else {
+                            draw_collected_overlays(
+                                canvas,
+                                &[menu],
+                                viewport,
+                                Point::new(-1.0, -1.0),
+                                false,
+                                &mut fonts,
+                                &theme,
+                                direction,
+                                &mut cache,
+                                scale,
+                            );
+                        }
+                        let pixels = output.peek_pixels().unwrap();
+                        let icon_x = if direction == LayoutDirection::Ltr {
+                            row.left + 39.0
+                        } else {
+                            row.right - 39.0
+                        };
+                        assert_eq!(
+                            pixels.get_color((
+                                (icon_x * scale) as i32,
+                                (row.center_y() * scale) as i32
+                            )),
+                            Color::RED
+                        );
+                        let mark_x = if direction == LayoutDirection::Ltr {
+                            row.left + 15.0
+                        } else {
+                            row.right - 15.0
+                        };
+                        let mark_ink = (((mark_x - 6.0) * scale) as i32
+                            ..((mark_x + 6.0) * scale) as i32)
+                            .any(|x| {
+                                (((row.center_y() - 6.0) * scale) as i32
+                                    ..((row.center_y() + 6.0) * scale) as i32)
+                                    .any(|y| pixels.get_color((x, y)) != theme.surface)
+                            });
+                        assert!(mark_ink, "SVG must not replace the checkbox mark");
+                        let columns = MenuColumns::measure_shaped(
+                            &entries,
+                            cache.rich_text_renderer(),
+                            theme.font_body,
+                            direction,
+                        );
+                        let (command, _) = columns.clips(row, direction, false);
+                        let text_ink = ((command.left * scale) as i32
+                            ..(command.right * scale) as i32)
+                            .any(|x| {
+                                ((row.top * scale) as i32
+                                    ..(row.bottom.min(panel.bottom) * scale) as i32)
+                                    .any(|y| pixels.get_color((x, y)) != theme.surface)
+                            });
+                        assert!(
+                            text_ink,
+                            "localized command must paint beside icon and mark"
+                        );
+                        assert_eq!(pixels.get_color((0, 0)), Color::MAGENTA);
+                        assert_eq!(
+                            pixels.get_color((
+                                (width * scale) as i32 - 1,
+                                (120.0 * scale) as i32 - 1
+                            )),
+                            Color::MAGENTA
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -206,6 +521,8 @@ fn checkbox_and_radio_marks_survive_shared_menu_row_rendering() {
                 &mut HashMap::new(),
                 &theme,
                 direction,
+                &mut ImageRenderCache::default(),
+                1.0,
             );
             let pixels = output.peek_pixels().unwrap();
             let mut ink_counts = Vec::new();
@@ -268,6 +585,8 @@ fn dropdown_entry_pixel(active: bool, shows_interaction_effects: bool) -> Color 
         &mut HashMap::new(),
         &Theme::light(),
         LayoutDirection::Ltr,
+        &mut ImageRenderCache::default(),
+        1.0,
     );
     surface
         .peek_pixels()

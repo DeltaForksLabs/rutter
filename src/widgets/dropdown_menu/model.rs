@@ -16,6 +16,14 @@ pub enum DropdownMenuEntryKind {
     Separator,
 }
 
+/// Optional presentation and radio-group metadata. Construct through entry builders.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DropdownMenuDecoration<'a> {
+    pub(crate) svg: Option<&'a [u8]>,
+    pub(crate) shortcut: Option<&'a str>,
+    pub(crate) radio_group: Option<(u64, &'a str)>,
+}
+
 /// One recursively owned menu entry with borrowed display text.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DropdownMenuEntry<'a, Msg> {
@@ -43,9 +51,57 @@ pub enum DropdownMenuEntry<'a, Msg> {
         key: Option<u64>,
     },
     Separator,
+    /// Presentation metadata; navigation and identity delegate to the enclosed entry.
+    Decorated {
+        entry: Box<Self>,
+        decoration: DropdownMenuDecoration<'a>,
+    },
 }
 
 impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
+    /// Adds a decorative SVG in its own column, separate from selection marks.
+    pub fn with_svg_icon(self, svg: &'a [u8]) -> Self {
+        self.decorate(|decoration| decoration.svg = Some(svg))
+    }
+
+    /// Adds a display-only shortcut. Applications still register their shortcuts.
+    pub fn with_shortcut(self, shortcut: &'a str) -> Self {
+        self.decorate(|decoration| decoration.shortcut = Some(shortcut))
+    }
+
+    pub(crate) fn with_radio_group(self, key: u64, label: &'a str) -> Self {
+        self.decorate(|decoration| decoration.radio_group = Some((key, label)))
+    }
+
+    fn decorate(self, update: impl FnOnce(&mut DropdownMenuDecoration<'a>)) -> Self {
+        let (entry, mut decoration) = match self {
+            Self::Decorated { entry, decoration } => (entry, decoration),
+            entry => (Box::new(entry), DropdownMenuDecoration::default()),
+        };
+        update(&mut decoration);
+        Self::Decorated { entry, decoration }
+    }
+
+    pub fn svg_icon(&self) -> Option<&'a [u8]> {
+        match self {
+            Self::Decorated { decoration, .. } => decoration.svg,
+            _ => None,
+        }
+    }
+
+    pub fn shortcut_label(&self) -> Option<&'a str> {
+        match self {
+            Self::Decorated { decoration, .. } => decoration.shortcut,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn radio_group(&self) -> Option<(u64, &'a str)> {
+        match self {
+            Self::Decorated { decoration, .. } => decoration.radio_group,
+            _ => None,
+        }
+    }
     /// Creates an enabled command that emits `message` when activated.
     ///
     /// ```
@@ -198,6 +254,10 @@ impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
             | Self::Radio { key, .. }
             | Self::Submenu { key, .. } => *key = Some(stable_key),
             Self::Separator => {}
+            Self::Decorated { entry, .. } => {
+                let inner = std::mem::replace(entry.as_mut(), Self::Separator);
+                **entry = inner.with_key(stable_key);
+            }
         }
         self
     }
@@ -210,6 +270,7 @@ impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
             | Self::Radio { key, .. }
             | Self::Submenu { key, .. } => *key,
             Self::Separator => None,
+            Self::Decorated { entry, .. } => entry.key(),
         }
     }
 
@@ -221,6 +282,7 @@ impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
             | Self::Radio { label, .. }
             | Self::Submenu { label, .. } => Some(label),
             Self::Separator => None,
+            Self::Decorated { entry, .. } => entry.label(),
         }
     }
 
@@ -232,12 +294,13 @@ impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
             | Self::Radio { message, .. } => message.is_none(),
             Self::Submenu { enabled, .. } => !enabled,
             Self::Separator => false,
+            Self::Decorated { entry, .. } => entry.is_disabled(),
         }
     }
 
     /// Reports whether keyboard focus may land on this entry.
     pub const fn is_focusable(&self) -> bool {
-        !matches!(self, Self::Separator)
+        !matches!(self.kind(), DropdownMenuEntryKind::Separator)
     }
 
     /// Reports whether this command can emit a message or open a submenu.
@@ -249,6 +312,7 @@ impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
     pub fn submenu_entries(&self) -> Option<&[Self]> {
         match self {
             Self::Submenu { entries, .. } => Some(entries),
+            Self::Decorated { entry, .. } => entry.submenu_entries(),
             _ => None,
         }
     }
@@ -260,6 +324,7 @@ impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
             | Self::Checkbox { message, .. }
             | Self::Radio { message, .. } => message.as_ref(),
             Self::Submenu { .. } | Self::Separator => None,
+            Self::Decorated { entry, .. } => entry.action_message(),
         }
     }
 
@@ -267,6 +332,7 @@ impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
     pub const fn checked(&self) -> Option<bool> {
         match self {
             Self::Checkbox { checked, .. } => Some(*checked),
+            Self::Decorated { entry, .. } => entry.checked(),
             _ => None,
         }
     }
@@ -275,6 +341,7 @@ impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
     pub const fn selected(&self) -> Option<bool> {
         match self {
             Self::Radio { selected, .. } => Some(*selected),
+            Self::Decorated { entry, .. } => entry.selected(),
             _ => None,
         }
     }
@@ -287,6 +354,7 @@ impl<'a, Msg> DropdownMenuEntry<'a, Msg> {
             Self::Radio { .. } => DropdownMenuEntryKind::Radio,
             Self::Submenu { .. } => DropdownMenuEntryKind::Submenu,
             Self::Separator => DropdownMenuEntryKind::Separator,
+            Self::Decorated { entry, .. } => entry.kind(),
         }
     }
 }

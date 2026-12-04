@@ -104,9 +104,12 @@ pub use widgets::color_picker::{
     ColorError, ColorFormat, ColorPickerCallbacks, ColorPickerCallbacksWith, ColorPickerEvent,
     ColorPickerIds, ColorPickerState, PickerColor,
 };
+pub use widgets::menubar::{
+    MenubarError, MenubarMenu, MenubarModel, MenubarOptions, MenubarRadioGroup, MenubarRadioItem,
+};
 pub use widgets::{
     breadcrumb, calendar, carousel, color_picker, combo_box, dropdown_menu, dynamic_island,
-    rich_text, search, table, table_of_contents, time,
+    menubar, rich_text, search, table, table_of_contents, time,
 };
 
 // ── Re-exports de dependências públicas ──────────────────────

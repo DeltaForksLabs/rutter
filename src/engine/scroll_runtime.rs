@@ -36,6 +36,8 @@ pub(super) fn geometry_work() -> (usize, usize) {
 pub(super) struct ViewportGeometry {
     pub pointer_regions: HashMap<u64, Rect>,
     pub sliders: HashMap<u64, Rect>,
+    pub menubar_controls: HashMap<u64, Rect>,
+    pub visible_menubars: HashSet<u64>,
     // Painting uses is_open. Keep logically open, clipped popovers separately so
     // they can reappear on scroll and still absorb outside clicks/Escape.
     pub hidden_popovers: HashSet<u64>,
@@ -84,6 +86,8 @@ pub(super) fn reconcile<Msg>(
     pass.geometry.hidden_focus.clear();
     pass.geometry.pointer_regions.clear();
     pass.geometry.sliders.clear();
+    pass.geometry.menubar_controls.clear();
+    pass.geometry.visible_menubars.clear();
     pass.geometry.focused_input_rect = None;
     pass.geometry.focused_scroll = None;
     pass.visit(
@@ -325,6 +329,40 @@ impl GeometryPass<'_> {
                         if visible && Some(id) == self.focus {
                             target = Some(frame);
                         }
+                    }
+                }
+            }
+            Widget::Menubar { model, .. } => {
+                let owner = widget.resolved_id(&self.path)?;
+                let plan = crate::widgets::menubar::geometry::plan_for_node(
+                    self.taffy,
+                    node,
+                    owner,
+                    self.states,
+                )?;
+                if visible && let Some(scroll) = plan.scroll {
+                    for control in scroll.controls {
+                        let mut rect = control.rect.with_offset(absolute);
+                        if rect.intersect(clip) && !rect.is_empty() {
+                            self.geometry.menubar_controls.insert(
+                                crate::widgets::menubar::scroll_id(owner, control.forward),
+                                rect,
+                            );
+                        }
+                    }
+                }
+                let bar_visible = visible && !intersection(frame, clip).is_empty();
+                if bar_visible {
+                    self.geometry.visible_menubars.insert(owner);
+                }
+                for slot in &plan.slots {
+                    let id =
+                        crate::widgets::menubar::menu_id(owner, model.menus()[slot.index].key());
+                    if !visible {
+                        self.geometry.hidden_focus.insert(id);
+                    }
+                    if visible && Some(id) == self.focus {
+                        target = slot.visible.map(|rect| rect.with_offset(absolute));
                     }
                 }
             }
