@@ -3,6 +3,7 @@
 
 //! Focused widget families that own their models, behavior, and composition.
 
+pub mod avatar;
 pub mod badge;
 pub mod breadcrumb;
 pub mod calendar;

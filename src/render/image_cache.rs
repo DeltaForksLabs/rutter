@@ -29,6 +29,7 @@ pub struct ImageRenderCache {
     raster_images: MemoryBoundedLru<u64, RutterDecodedImage>,
     svg_images: MemoryBoundedLru<SvgImageCacheKey, Image>,
     rich_text_renderer: RichTextRenderer,
+    avatar_validations: MemoryBoundedLru<u64, bool>,
 }
 
 impl Default for ImageRenderCache {
@@ -38,6 +39,7 @@ impl Default for ImageRenderCache {
             raster_images: MemoryBoundedLru::new(MAX_RASTER_CACHE_BYTES),
             svg_images: MemoryBoundedLru::new(MAX_SVG_CACHE_BYTES),
             rich_text_renderer: RichTextRenderer::new(),
+            avatar_validations: MemoryBoundedLru::new(256),
         }
     }
 }
@@ -55,10 +57,17 @@ impl ImageRenderCache {
         self.raster_images.clear();
         self.svg_images.clear();
         self.rich_text_renderer.clear();
+        self.avatar_validations.clear();
     }
 
     pub(crate) fn raster_image(&mut self, key: u64) -> Option<RutterDecodedImage> {
         self.raster_images.get(&key)
+    }
+    pub(super) fn avatar_validation(&mut self, key: u64) -> Option<bool> {
+        self.avatar_validations.get(&key)
+    }
+    pub(super) fn insert_avatar_validation(&mut self, key: u64, valid: bool) {
+        self.avatar_validations.insert(key, valid, 1);
     }
 
     pub(crate) fn insert_raster_image(&mut self, key: u64, decoded: RutterDecodedImage) {

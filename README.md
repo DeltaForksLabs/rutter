@@ -108,7 +108,15 @@ The framework is still evolving, but it already includes a broad set of widgets,
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.51.0.** The built-in [Breadcrumb](#breadcrumb) supports
+**Current version: 0.52.0.** This version adds [Avatar and Avatar Group](#avatar-and-avatar-group),
+[Badge](#badge) and [Menubar](#menubar). Avatars support image fallbacks, named
+sizes, status and notification indicators, and an optional user-action dropdown.
+Run `cargo run -- avatar` or `cargo run -- avatar_rtl` to try it.
+
+See each widget's source compatibility notes for new public enum variants.
+No new dependencies or stored-data migration are required.
+
+**Version 0.51.0** added the built-in [Breadcrumb](#breadcrumb) with
 custom separators, grouped ancestors, responsive middle collapse based on its
 allocated width, and RTL. Painting, keyboard focus, pointer targets, scroll
 reveal, shared dropdown popups and AccessKit semantics use the same path geometry,
@@ -1399,6 +1407,8 @@ Migration note for `0.27.0`: `Widget::search_bar(...)` keeps its existing signat
 - `Text`
 - `RichText`
 - `Badge`
+- `Avatar`
+- `AvatarGroup`
 - `Image`
 - `ProgressBar`
 - `Spinner`
@@ -1496,6 +1506,63 @@ constrained mixed-script labels and a passive badge inside a button.
 `RutterContext::Badge` variants require downstream exhaustive matches to add an
 arm. Existing identity tags are unchanged; Badge appends a new tag. No new
 `WidgetState` variant, dependencies, lockfile changes or data migration are needed.
+
+### Avatar and Avatar Group
+
+Use `Avatar::with_size(AvatarSize)` to change the portrait diameter. The presets
+are `Small` (24), `Medium` (32), `Large` (48, default), `ExtraLarge` (64), and
+`Hero` (96), in logical pixels. For a custom size, use `with_diameter` with a
+finite value from 24 through 512. Taffy's `Style::size` sets the box, not the
+portrait diameter: the circle remains centered and can shrink to fit the box.
+
+```rust
+use rutter::{Avatar, AvatarSize, DropdownMenuEntry as Entry, Widget};
+use taffy::Style;
+
+let size = AvatarSize::Medium; // Keep this in app state to resize at runtime.
+let profile = Avatar::new("Ana Silva")?.with_initials("AS")?.with_size(size);
+let portrait: Widget<'_, u8> = Widget::avatar(profile.clone(), Style::default());
+let user_menu = Widget::avatar_menu(
+    profile,
+    vec![Entry::item("View profile", 1_u8)],
+    Style::default(),
+).with_id(42);
+# Ok::<(), rutter::AvatarError>(())
+```
+
+- **Images and fallback:** `with_image` and `with_alternate_image` take borrowed
+  encoded raster bytes supplied by the application; there is no file or network
+  access. Images use a circular center-cover crop. PNG, JPEG, and WebP are
+  supported; SVG is not. Each source is subject to the shared raster limits
+  (32 MiB encoded, 8192 px per axis, and a 64 MiB decoded pixel budget). A missing
+  or invalid source advances from primary to alternate, then to explicit initials
+  (one or two nonblank graphemes, shaped with host fonts), then to a silhouette.
+- **Metadata:** `with_status(color, label)` adds a dot at logical bottom-end;
+  `with_notifications(count, label)` adds a badge at logical top-end. Zero
+  hides the badge; values above 99 paint `99+` but retain the full count in the
+  accessible label. The caller supplies the name and localized status and
+  notification labels.
+- **Groups:** `Widget::avatar_group` takes an `AvatarGroup::new(label, members)`
+  with nonzero, unique `AvatarMember` keys. The group's `with_size` or
+  `with_diameter` sets a common size for portraits and the optional counter.
+  Members wrap in logical order, with `spacing::SM` between them. Only
+  `with_visible_limit` omits members; `with_counter(false)` hides the `+N`
+  without changing that limit. `N` counts omitted supplied members, not a
+  separate total. Visible members have stable accessibility IDs based on their
+  keys, and the group label retains the omitted names.
+- **Interaction:** `Widget::avatar` and groups are passive, with no Tab stops.
+  `Widget::avatar_menu` is one dropdown trigger; Enter, Space, or ArrowDown
+  opens it, and it follows the regular dropdown popup policy, including native
+  surfaces where eligible. Its pointer area and popup anchor follow the
+  portrait bounds. Keep the same ID when changing size. Group members do not
+  expose individual actions.
+
+Run `cargo run -- avatar` or `cargo run -- avatar_rtl` and use **Avatar size**
+under **User actions** to resize the trigger without changing its menu entries.
+
+**Source compatibility:** exhaustive matches on `Widget` and `RutterContext`
+need arms for the new `Widget::Avatar`, `Widget::AvatarGroup` and
+`RutterContext::Avatar` variants. No new `WidgetState` variant is required.
 
 ### Composite Widgets
 

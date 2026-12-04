@@ -97,6 +97,9 @@ pub use widget::{
     VirtualItemKeyError, VirtualSelection, VirtualSelectionWith, Widget, WidgetConfigError,
     validate_counter, validate_slider, validate_virtual_grid, validate_virtual_list,
 };
+pub use widgets::avatar::{
+    Avatar, AvatarContext, AvatarError, AvatarGroup, AvatarMember, AvatarSize,
+};
 pub use widgets::badge::{Badge, BadgeAdornment, BadgeContext, BadgeError, BadgeVariant};
 pub use widgets::breadcrumb::{
     BreadcrumbError, BreadcrumbItem, BreadcrumbModel, BreadcrumbOptions, BreadcrumbSeparator,

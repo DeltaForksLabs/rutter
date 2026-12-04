@@ -5,6 +5,7 @@
 // Rutter Framework — render/mod.rs
 // ============================================================
 
+pub(crate) mod avatar;
 mod badge;
 mod breadcrumb;
 pub(crate) mod clock;
@@ -1287,6 +1288,66 @@ fn draw_widgets_impl<'w, Msg>(
 
     match widget {
         Widget::Disabled { .. } => unreachable!("disabled subtree handled before drawing"),
+        Widget::Avatar {
+            avatar, entries, ..
+        } => {
+            let bounds =
+                crate::widgets::avatar::face_rect(avatar::content_rect(layout), avatar.diameter());
+            avatar::draw(avatar::AvatarPaint {
+                canvas,
+                cache: image_cache,
+                avatar,
+                bounds,
+                theme,
+                direction: if taffy.style(node).unwrap().direction == Direction::Rtl {
+                    LayoutDirection::Rtl
+                } else {
+                    LayoutDirection::Ltr
+                },
+                focused: entries.is_some()
+                    && focused_id.is_some()
+                    && is_focused
+                    && shows_interaction_effects,
+            });
+        }
+        Widget::AvatarGroup { group, .. } => {
+            let bounds = avatar::content_rect(layout);
+            let direction = if taffy.style(node).unwrap().direction == Direction::Rtl {
+                LayoutDirection::Rtl
+            } else {
+                LayoutDirection::Ltr
+            };
+            canvas.save();
+            canvas.clip_rect(bounds, None, false);
+            let context = group.context();
+            for (index, member) in group
+                .members()
+                .iter()
+                .take(group.visible_count())
+                .enumerate()
+            {
+                avatar::draw(avatar::AvatarPaint {
+                    canvas,
+                    cache: image_cache,
+                    avatar: member.avatar(),
+                    bounds: context.rect(index, bounds, direction),
+                    theme,
+                    direction,
+                    focused: false,
+                });
+            }
+            if group.shows_counter() {
+                avatar::draw_counter(
+                    canvas,
+                    image_cache,
+                    &format!("+{}", group.omitted_count()),
+                    context.rect(group.visible_count(), bounds, direction),
+                    theme,
+                    direction,
+                );
+            }
+            canvas.restore();
+        }
         Widget::Badge { badge, .. } => {
             let bounds = SkiaRect::from_xywh(0.0, 0.0, size.0, size.1);
             let content = SkiaRect::new(

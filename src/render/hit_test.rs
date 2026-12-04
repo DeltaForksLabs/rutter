@@ -819,6 +819,16 @@ fn hit_test_impl<Msg: Clone>(
         Widget::DropdownMenu { .. } => Some(HitResult::DropdownMenuToggle(
             widget.resolved_id(path).unwrap(),
         )),
+        Widget::Avatar {
+            avatar,
+            entries: Some(_),
+            ..
+        } => {
+            let bounds = crate::render::avatar::content_rect(layout);
+            crate::widgets::avatar::face_rect(bounds, avatar.diameter())
+                .contains(Point::new(mouse.x - abs_pos.x, mouse.y - abs_pos.y))
+                .then(|| HitResult::DropdownMenuToggle(widget.resolved_id(path).unwrap()))
+        }
         Widget::Menubar { model, .. } => {
             let owner = widget.resolved_id(path).unwrap();
             let plan = crate::widgets::menubar::geometry::plan_for_node(
@@ -1973,6 +1983,9 @@ fn collect_stateful_ids_impl<Msg>(
         Widget::DropdownMenu { .. } => {
             out.push((widget.resolved_id(path).unwrap(), "dropdown_menu"))
         }
+        Widget::Avatar {
+            entries: Some(_), ..
+        } => out.push((widget.resolved_id(path).unwrap(), "dropdown_menu")),
         Widget::Menubar { model, .. } => {
             let owner = widget.resolved_id(path).unwrap();
             out.push((owner, "menubar"));

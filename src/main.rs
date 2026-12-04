@@ -53,6 +53,8 @@ fn main() {
     match demo.as_str() {
         "accordion" => widget_examples::accordion_demo::run(),
         "advanced" => widget_examples::advanced_widgets_demo::run(),
+        "avatar" => widget_examples::avatar_demo::run(),
+        "avatar_rtl" => widget_examples::avatar_demo::run_rtl(),
         "breadcrumb" => widget_examples::breadcrumb_demo::run(),
         "badge" => widget_examples::badge_demo::run(),
         "badge_rtl" => widget_examples::badge_demo::run_rtl(),

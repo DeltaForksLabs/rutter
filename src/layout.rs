@@ -108,6 +108,7 @@ pub enum RutterContext {
         intrinsic_height: f32,
     },
     Badge(crate::BadgeContext),
+    Avatar(crate::AvatarContext),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -464,6 +465,19 @@ impl LayoutBlueprint {
                 Some(widget.resolved_id(path).unwrap()),
                 crate::widgets::badge::layout_style(style, badge.is_interactive()),
                 RutterContext::Badge(crate::BadgeContext::new(badge)),
+            ),
+            Widget::Avatar { avatar, style, .. } => Self::leaf_with_context(
+                Some(widget.resolved_id(path).unwrap()),
+                style.clone(),
+                RutterContext::Avatar(crate::AvatarContext {
+                    diameter: avatar.diameter(),
+                    slots: 1,
+                }),
+            ),
+            Widget::AvatarGroup { group, style, .. } => Self::leaf_with_context(
+                Some(widget.resolved_id(path).unwrap()),
+                style.clone(),
+                RutterContext::Avatar(group.context()),
             ),
             Widget::Menubar { model, style, .. } => {
                 let mut style = style.clone();
@@ -937,6 +951,19 @@ pub(crate) fn compute_layout_with_renderer(
                             AvailableSpace::MaxContent => measured.width,
                         }),
                         height: known.height.unwrap_or(measured.height),
+                    }
+                }
+                Some(RutterContext::Avatar(context)) => {
+                    let width = known.width.unwrap_or_else(|| match available.width {
+                        AvailableSpace::Definite(width) => {
+                            width.max(0.0).min(context.preferred_width())
+                        }
+                        AvailableSpace::MinContent => context.diameter,
+                        AvailableSpace::MaxContent => context.preferred_width(),
+                    });
+                    Size {
+                        width,
+                        height: known.height.unwrap_or(context.height(width)),
                     }
                 }
                 Some(RutterContext::Menubar(context)) => Size {

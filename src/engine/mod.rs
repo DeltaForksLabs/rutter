@@ -365,6 +365,9 @@ fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path:
         Widget::Badge { badge, .. } if badge.is_interactive() => {
             out.push(widget.keyboard_focus_id(path).unwrap());
         }
+        Widget::Avatar {
+            entries: Some(_), ..
+        } => out.push(widget.keyboard_focus_id(path).unwrap()),
         Widget::Disabled { .. } => {}
         Widget::Breadcrumb { .. } | Widget::Menubar { .. } => {
             out.push(widget.resolved_id(path).unwrap())
@@ -3509,6 +3512,33 @@ impl<A: AppLogic> RutterEngine<A> {
                     runtime,
                     "dropdown menus",
                 )?;
+            }
+            Widget::Avatar {
+                entries: Some(entries),
+                ..
+            } => {
+                let id = widget.resolved_id(path).unwrap();
+                let runtime = DropdownMenuRuntime::from_trigger(id, entries);
+                runtime.validate_entry_identities(id)?;
+                for (focus_id, item) in runtime.item_focus_entries(id) {
+                    insert_runtime_entry(
+                        &mut runtime_caches.dropdown_menu_items,
+                        focus_id,
+                        item,
+                        "avatar menu items",
+                    )?;
+                }
+                insert_runtime_entry(
+                    &mut runtime_caches.dropdown_menus,
+                    id,
+                    runtime,
+                    "avatar menus",
+                )?;
+                // Keyed virtual children are first materialized after the initial
+                // state pass. Seed only at this enabled interaction boundary.
+                widget_states
+                    .entry(id)
+                    .or_insert_with(|| WidgetState::DropdownMenu(Default::default()));
             }
             Widget::Menubar { model, .. } => {
                 menubar_runtime::collect(

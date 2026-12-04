@@ -577,6 +577,10 @@ pub(crate) enum WidgetIdTag {
     MenubarRadioGroup = 56,
     MenubarScroll = 57,
     Badge = 58,
+    Avatar = 59,
+    AvatarGroup = 60,
+    AvatarMember = 61,
+    AvatarCounter = 62,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -792,6 +796,19 @@ pub enum Widget<'a, Msg> {
         data: &'a [u8],
         style: Style,
         radius: f32,
+    },
+    /// A passive user portrait, or exactly one dropdown trigger when entries exist.
+    Avatar {
+        id: u64,
+        avatar: crate::Avatar<'a>,
+        entries: Option<Vec<DropdownMenuEntry<'a, Msg>>>,
+        style: Style,
+    },
+    /// A passive, keyed portrait group. Members never own actions.
+    AvatarGroup {
+        id: u64,
+        group: crate::AvatarGroup<'a>,
+        style: Style,
     },
     Button {
         text: &'a str,
@@ -1473,6 +1490,37 @@ impl<'a, Msg> Widget<'a, Msg> {
         Self::Badge {
             id: AUTO_ID,
             badge,
+            style,
+        }
+    }
+
+    /// Creates a passive portrait with no keyboard stop.
+    pub fn avatar(avatar: crate::Avatar<'a>, style: Style) -> Self {
+        Self::Avatar {
+            id: AUTO_ID,
+            avatar,
+            entries: None,
+            style,
+        }
+    }
+    /// Creates one dropdown trigger using the normal native-menu policy.
+    pub fn avatar_menu(
+        avatar: crate::Avatar<'a>,
+        entries: Vec<DropdownMenuEntry<'a, Msg>>,
+        style: Style,
+    ) -> Self {
+        Self::Avatar {
+            id: AUTO_ID,
+            avatar,
+            entries: Some(entries),
+            style,
+        }
+    }
+    /// Creates a passive group with stable keyed accessibility children.
+    pub fn avatar_group(group: crate::AvatarGroup<'a>, style: Style) -> Self {
+        Self::AvatarGroup {
+            id: AUTO_ID,
+            group,
             style,
         }
     }
@@ -3129,6 +3177,8 @@ impl<'a, Msg> Widget<'a, Msg> {
         match self {
             Self::TextInput { id: slot, .. }
             | Self::Badge { id: slot, .. }
+            | Self::Avatar { id: slot, .. }
+            | Self::AvatarGroup { id: slot, .. }
             | Self::TextInputWith { id: slot, .. }
             | Self::TextArea { id: slot, .. }
             | Self::TextAreaWith { id: slot, .. }
@@ -3222,6 +3272,8 @@ impl<'a, Msg> Widget<'a, Msg> {
     pub(crate) fn id_owner_metadata(&self) -> Option<(Option<u64>, WidgetIdTag, &'static str)> {
         Some(match self {
             Self::Badge { id, .. } => (Some(*id), WidgetIdTag::Badge, "Badge"),
+            Self::Avatar { id, .. } => (Some(*id), WidgetIdTag::Avatar, "Avatar"),
+            Self::AvatarGroup { id, .. } => (Some(*id), WidgetIdTag::AvatarGroup, "AvatarGroup"),
             Self::Button { .. } | Self::ButtonContent { .. } => {
                 (None, WidgetIdTag::Button, "Button")
             }
@@ -3324,6 +3376,9 @@ impl<'a, Msg> Widget<'a, Msg> {
     pub(crate) fn keyboard_focus_id(&self, path: &[usize]) -> Option<u64> {
         match self {
             Self::Badge { badge, .. } if badge.is_interactive() => self.resolved_id(path),
+            Self::Avatar {
+                entries: Some(_), ..
+            } => self.resolved_id(path),
             Self::Button { .. } | Self::ButtonContent { .. } => {
                 Some(resolve_widget_id(AUTO_ID, WidgetIdTag::Button, path))
             }

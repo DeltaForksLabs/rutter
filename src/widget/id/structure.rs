@@ -67,6 +67,8 @@ pub(crate) enum WidgetStructureKind {
     Custom,
     PointerRegion,
     Badge,
+    Avatar,
+    AvatarGroup,
 }
 
 impl WidgetStructureKind {
@@ -132,6 +134,8 @@ impl WidgetStructureKind {
             Self::Custom => "Custom",
             Self::PointerRegion => "PointerRegion",
             Self::Badge => "Badge",
+            Self::Avatar => "Avatar",
+            Self::AvatarGroup => "AvatarGroup",
         }
     }
 }
@@ -147,6 +151,8 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         Widget::Divider { .. } => Kind::Divider,
         Widget::Text { .. } | Widget::RichText { .. } => Kind::Text,
         Widget::Badge { .. } => Kind::Badge,
+        Widget::Avatar { .. } => Kind::Avatar,
+        Widget::AvatarGroup { .. } => Kind::AvatarGroup,
         Widget::Heading { .. } => Kind::Heading,
         Widget::Image { .. } => Kind::Image,
         Widget::Button { .. } => Kind::Button,

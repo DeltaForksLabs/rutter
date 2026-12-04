@@ -413,6 +413,8 @@ fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<Table
         | Widget::Text { .. }
         | Widget::RichText { .. }
         | Widget::Badge { .. }
+        | Widget::Avatar { .. }
+        | Widget::AvatarGroup { .. }
         | Widget::Image { .. }
         | Widget::Button { .. }
         | Widget::TextInput { .. }

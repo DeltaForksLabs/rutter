@@ -304,6 +304,39 @@ impl WidgetIdVisitor {
                 self.register_dialog(widget, DialogAction::Cancel, origin)
             }
             Widget::DropdownMenu { .. } => self.register_dropdown_menu(widget, origin),
+            Widget::Avatar {
+                entries: Some(entries),
+                ..
+            } => self.register_breadcrumb_menu(
+                widget.resolved_id(&self.path).unwrap(),
+                entries,
+                origin,
+            ),
+            Widget::AvatarGroup { group, .. } => {
+                let owner = widget.resolved_id(&self.path).unwrap();
+                for member in group.members() {
+                    let key = member.key();
+                    self.insert_subwidget(
+                        crate::widgets::avatar::member_id(owner, key),
+                        WidgetIdTag::AvatarMember,
+                        "AvatarMember",
+                        &[
+                            (key & 0xffff) as usize,
+                            ((key >> 16) & 0xffff) as usize,
+                            ((key >> 32) & 0xffff) as usize,
+                            ((key >> 48) & 0xffff) as usize,
+                        ],
+                        origin,
+                    )?;
+                }
+                self.insert_subwidget(
+                    crate::widgets::avatar::counter_id(owner),
+                    WidgetIdTag::AvatarCounter,
+                    "AvatarCounter",
+                    &[],
+                    origin,
+                )
+            }
             Widget::Menubar { model, .. } => {
                 let owner = widget.resolved_id(&self.path).unwrap();
                 for forward in [false, true] {

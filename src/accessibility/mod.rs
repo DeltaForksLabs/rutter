@@ -339,6 +339,9 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
                 }
                 children
             }
+            Widget::Avatar { .. } | Widget::AvatarGroup { .. } => {
+                avatar::collect(self, widget, node, frame, path)
+            }
             Widget::SearchBar {
                 suggestions: Some(_),
                 ..
@@ -2771,3 +2774,4 @@ mod tests {
         assert_ne!(access_node_id(manual_id), NodeId(ROOT_ACCESSIBILITY_ID));
     }
 }
+mod avatar;

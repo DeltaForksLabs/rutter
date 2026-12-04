@@ -9,6 +9,7 @@
 //   cargo run -- slider
 // ============================================================
 
+pub mod avatar_demo;
 pub mod badge_demo;
 pub mod breadcrumb_demo;
 pub mod calendar_demo;
@@ -106,6 +107,7 @@ mod tests {
             ($($file:literal),+ $(,)?) => { [$(($file, include_str!(concat!("../", $file)))),+] };
         }
         let sources = sources!(
+            "widgets/avatar_demo.rs",
             "widgets/badge_demo.rs",
             "widgets/accordion_demo.rs",
             "widgets/advanced_widgets_demo.rs",
@@ -143,7 +145,7 @@ mod tests {
             "widgets/vlist_demo.rs",
             "apps/native_popup_clock/main.rs",
         );
-        assert_eq!(sources.len(), 36);
+        assert_eq!(sources.len(), 37);
         for (name, source) in sources {
             assert!(
                 source.contains("rutter::spacing"),

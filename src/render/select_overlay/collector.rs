@@ -305,6 +305,16 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             Widget::DropdownMenu { entries, .. } => {
                 self.capture_dropdown(widget, entries, absolute, size)
             }
+            Widget::Avatar {
+                avatar,
+                entries: Some(entries),
+                ..
+            } => {
+                let bounds = crate::render::avatar::content_rect(self.taffy.layout(node).unwrap());
+                let anchor = crate::widgets::avatar::face_rect(bounds, avatar.diameter())
+                    .with_offset(absolute);
+                self.capture_dropdown_at(widget.resolved_id(&self.path).unwrap(), entries, anchor);
+            }
             Widget::Menubar { model, .. } => {
                 let owner = widget.resolved_id(&self.path).unwrap();
                 if let Some(plan) = crate::widgets::menubar::geometry::plan_for_node(

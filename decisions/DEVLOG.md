@@ -1,5 +1,47 @@
 # Development Log
 
+## [2026-12-04T01:08:16-03:00] - Bump Rutter for Avatar and Avatar Group - 0.52.0
+
+**Context:** Bump the project version and commit the completed Avatar work after the separate Menubar and Badge commits.
+
+**Challenge:** Keep the package, lockfile and documentation version synchronized without upgrading dependencies. Do not rerun tests for this commit, per the user's one-time request.
+
+**Decision:** Advance from 0.51.0 to 0.52.0 as explicitly requested and reserve 1.0.0 for the stable release. New public enum variants still break downstream exhaustive matches. Preserve the user's `.gitignore` edits outside the commit. Do not tag or publish.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock` (only the root package version), `README.md`, this log, and the Avatar implementation, demos and tests documented below.
+
+**Validation:** `cargo +stable metadata --locked --offline --format-version 1 --filter-platform x86_64-unknown-linux-gnu`, `cargo +stable fmt -p rutter -- --check`, `cargo +stable clippy -p rutter --locked --offline --all-targets --all-features -- -D warnings`, and Git whitespace and staged-scope checks. Unfiltered offline metadata could not fetch the uncached `accesskit_ios`; host-filtered metadata passed without a download. No tests were rerun for this commit; earlier results are recorded below.
+
+## [2026-12-04T00:54:37-03:00] - Keep Avatar Focus Clear of Status and Notifications - Unreleased
+
+**Context:** The user confirmed the avatar dropdown works and showed the focus outline crossing the online dot and notification count.
+
+**Challenge:** The outline was painted last, over both decorations. Moving it behind them alone could still let it show through translucent custom colors.
+
+**Decision:** Paint the outline after the portrait, excluding both decoration shapes (including the status border) from the outline's clip. Restore the canvas before painting the decorations. This preserves the visible focus cue outside their footprints without moving them or changing dropdown geometry, theme colors, or public APIs.
+
+**Files Changed:** `src/render/avatar.rs`, `tests/unit/avatar_render_unit_tests.rs`, and this log.
+
+**Validation:** The raster regression failed before the fix, changing pixels inside both badges. After the fix it passed for all five presets, light/dark, LTR/RTL, and 1x/1.5x/2x; the ring still changes pixels on the opposite side. Sequential stable locked/offline tests passed with `--lib avatar` (12), `--test avatar` (3), and `--bin rutter avatar` (2). All-target/all-feature Clippy with `-D warnings`, package formatting check, and `git diff --check` passed. No manual desktop or GPU verification was performed. No version, dependency, lockfile, vendor, or generated-file changes; nothing staged or committed.
+
+## [2026-12-03T23:52:04-03:00] - Finalize Avatar and Demonstrate Size Changes - Unreleased
+
+**Context:** Finish the Avatar and Avatar Group work after the separate Menubar and Badge commits. Use the Avatar size property to resize the user-menu trigger in the demo.
+
+**Challenge:** A Taffy style sets the allocation, not the portrait itself. Resizing the portrait needs to preserve the dropdown owner and keep layout, paint, pointer bounds, popup placement and accessibility in agreement.
+
+**Decision:** Use `Avatar::with_size(AvatarSize)` in the controlled demo and retain `with_diameter` for custom sizes. The existing dropdown state and routing serve the single avatar trigger, including ordinary native-popup eligibility. Passive portraits have no focus stop. Groups size their keyed portraits and optional counter consistently, wrap in logical order with `spacing::SM`, and count only explicitly omitted members. Borrowed raster input uses the shared decode limits and a bounded validation memo; source fallback is alternate image, explicit initials, then silhouette.
+
+**Files Changed:** Avatar model, Taffy context, renderer and image cache, accessibility and widget IDs, dropdown collection and runtime, public and memory-window/raster tests, demo and registry, README and this log.
+
+**Validation:** Sequential stable Cargo commands used `CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0` and locked/offline resolution.
+
+- `cargo +stable test -p rutter` with `--lib avatar` (**11 passed**), `--test avatar` (**3 passed**), `--bin rutter avatar` (**2 passed**) and `--bin rutter all_example_sources_use_the_shared_spacing_vocabulary` (**1 passed**), all with `--locked --offline -- --test-threads=1`. Demo geometry covers all preset diameters at widths 320/800, a short viewport, both themes and LTR/RTL. Memory-window tests include size-dependent pointer, accessibility bounds and popup anchors with unchanged trigger identity, scroll reveal, nested menus and keyed collections. Software raster checks include 1x/1.5x/2x crop, circle clipping and alternate images.
+- `cargo +stable test -p rutter --locked --offline --all-targets --all-features -- --test-threads=2`: **1,661 passed, 0 failed, 44 ignored**. `cargo +stable test -p rutter --locked --offline --all-features --doc -- --test-threads=2`: **335 passed**. Logs: `/tmp/opencode/rutter-avatar-suite.log` and `/tmp/opencode/rutter-avatar-doc.log`.
+- `cargo +stable clippy -p rutter --locked --offline --all-targets --all-features -- -D warnings`, `cargo +stable build -p rutter --bin rutter --locked --offline`, `cargo +stable fmt -p rutter -- --check` and `git diff --check` passed.
+
+**Compatibility / limits:** Exhaustive matches need arms for `Widget::Avatar`, `Widget::AvatarGroup` and `RutterContext::Avatar`; no new `WidgetState` variant. No manual desktop, real screen-reader, compositor/GPU or non-Linux acceptance was performed. No version, dependency, lockfile, vendor or generated-file changes. The user's `.gitignore` edits were preserved; nothing was staged or committed.
+
 ## [2026-12-03T23:17:24-03:00] - Isolate Badge for the Requested Commit - Unreleased
 
 **Context:** Commit Badge separately after Menubar without including Avatar work.
