@@ -402,6 +402,33 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             Widget::Modal { visible, child, .. } => {
                 self.visit_modal(*visible, child, node, absolute, size)
             }
+            Widget::Drawer {
+                open: true,
+                options,
+                child,
+                ..
+            } => {
+                if let Some(panel) =
+                    crate::widget::drawer::DrawerPanel::get(self.taffy, node, absolute)
+                {
+                    let previous_clip = self.clip;
+                    self.clip = intersect_optional(previous_clip, panel.body);
+                    if self.clip.is_some_and(|clip| !clip.is_empty()) {
+                        if options.modal {
+                            self.visit_overlay_child(
+                                child,
+                                panel.content_node,
+                                panel.body_origin(),
+                                0,
+                                1,
+                            );
+                        } else {
+                            self.visit_child(child, panel.content_node, panel.body_origin(), 0);
+                        }
+                    }
+                    self.clip = previous_clip;
+                }
+            }
             Widget::Dialog { visible, .. } => self.register_blocking_overlay(*visible, 1),
             Widget::Popover {
                 anchor, content, ..

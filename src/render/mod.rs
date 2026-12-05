@@ -14,6 +14,7 @@ mod control_icons;
 pub(crate) mod counter;
 mod custom;
 pub(crate) mod drag_badge;
+mod drawer;
 pub(crate) mod dropdown_menu_overlay;
 mod field;
 pub mod hit_test;
@@ -853,6 +854,36 @@ fn draw_popover_overlays<'w, Msg>(
                 path.pop();
             }
         }
+        Widget::Drawer {
+            open: true, child, ..
+        } => {
+            if let Some(panel) = crate::widget::drawer::DrawerPanel::get(taffy, node, abs_pos) {
+                path.push(0);
+                draw_popover_overlays(
+                    canvas,
+                    taffy,
+                    panel.content_node,
+                    child,
+                    fs,
+                    swash,
+                    mouse_pos,
+                    focused_id,
+                    shows_interaction_effects,
+                    input_states,
+                    widget_states,
+                    custom_widget_states,
+                    font_cache,
+                    text_cache,
+                    image_cache,
+                    cursor_visible,
+                    theme,
+                    scale,
+                    path,
+                    panel.body_origin(),
+                );
+                path.pop();
+            }
+        }
         Widget::Modal { visible, child, .. } | Widget::Dialog { visible, child, .. } => {
             if !visible {
                 return;
@@ -1017,6 +1048,9 @@ fn collect_visible_toasts<'w, Msg>(
             visible: true,
             child,
             ..
+        }
+        | Widget::Drawer {
+            open: true, child, ..
         } => {
             path.push(0);
             collect_visible_toasts(child, widget_states, path, out);
@@ -1105,6 +1139,9 @@ pub(crate) fn collect_open_context_menus<'w, Msg>(
             visible: true,
             child,
             ..
+        }
+        | Widget::Drawer {
+            open: true, child, ..
         } => {
             path.push(0);
             collect_open_context_menus(child, widget_states, path, out);
@@ -2223,6 +2260,94 @@ fn draw_widgets_impl<'w, Msg>(
                 if let Some(fill) = accordion_body_corner_fill(taffy, ids[0], child) {
                     draw_accordion_body_top_corners(canvas, fill);
                 }
+            }
+        }
+        Widget::Drawer { open: false, .. } => {}
+        Widget::Drawer {
+            open: true,
+            options,
+            child,
+            ..
+        } => {
+            use crate::widget::drawer::{DrawerPanel, handle_rect};
+            if let Some(panel) = DrawerPanel::get(taffy, node, Point::default()) {
+                let host = SkiaRect::from_xywh(0.0, 0.0, size.0, size.1);
+                canvas.save();
+                canvas.clip_rect(host, None, false);
+                let mut paint = Paint::default();
+                if options.modal {
+                    paint.set_color(SkiaColor::from_argb(142, 0, 0, 0));
+                    canvas.draw_rect(host, &paint);
+                }
+                let radius = if options.floating {
+                    theme.radius_md
+                } else {
+                    0.0
+                };
+                let shape = RRect::new_rect_xy(panel.rect, radius, radius);
+                drawer::draw_edge_shadow(canvas, host, shape, options.side, theme);
+                if shape.is_rect() {
+                    canvas.clip_rect(panel.rect, None, false);
+                } else {
+                    // Clip the content and grip as well as the fill so nothing
+                    // paints into the cut-out corners during a drag or scroll.
+                    canvas.clip_rrect(shape, None, true);
+                }
+                paint.set_color(theme.surface);
+                canvas.draw_rect(panel.rect, &paint);
+
+                if options.swipe_handle {
+                    let strip = handle_rect(options.side, panel.rect);
+                    let (width, height) = if options.side.vertical() {
+                        (
+                            crate::spacing::TWO_XL.min(strip.width()),
+                            4.0_f32.min(strip.height()),
+                        )
+                    } else {
+                        (
+                            4.0_f32.min(strip.width()),
+                            crate::spacing::TWO_XL.min(strip.height()),
+                        )
+                    };
+                    let center = strip.center();
+                    let grip = SkiaRect::from_xywh(
+                        center.x - width / 2.0,
+                        center.y - height / 2.0,
+                        width,
+                        height,
+                    );
+                    paint.set_color(theme.on_surface.with_a(120));
+                    paint.set_anti_alias(true);
+                    canvas.draw_round_rect(grip, 2.0, 2.0, &paint);
+                }
+
+                let body_origin = panel.body_origin();
+                canvas.clip_rect(panel.body, None, false);
+                canvas.translate(body_origin);
+                path.push(0);
+                draw_widgets_impl(
+                    canvas,
+                    taffy,
+                    panel.content_node,
+                    child,
+                    fs,
+                    swash,
+                    local_mouse - body_origin,
+                    focused_id,
+                    shows_interaction_effects,
+                    input_states,
+                    widget_states,
+                    custom_widget_states,
+                    font_cache,
+                    text_cache,
+                    image_cache,
+                    cursor_visible,
+                    theme,
+                    scale,
+                    path,
+                );
+                path.pop();
+                canvas.restore();
             }
         }
         Widget::Modal { visible, child, .. } => {

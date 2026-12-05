@@ -1,5 +1,91 @@
 # Development Log
 
+## [2026-12-05T03:03:22-03:00] - Prepare the Drawer Commit - 0.53.0
+
+**Context:** Bump Rutter and commit the completed Drawer feature, including the floating presentation and 30% demo side panels.
+
+**Challenge:** Keep the manifest, Cargo-generated lockfile and README in sync, while leaving the unrelated local `.gitignore` change outside the commit.
+
+**Decision:** Advance from 0.52.0 to 0.53.0, following the project's pre-1.0 minor-version convention and reserving 1.0.0 for the stable release. Downstream exhaustive matches must handle `Widget::Drawer`, `HitResult::DrawerConsume` and `HitResult::DrawerHandle`. Do not tag, push or publish.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md` and this log for the version bump; the same commit includes the Drawer implementation, launchers and regression tests documented below.
+
+**Validation:** Linux-filtered Cargo metadata with all features in locked/offline mode resolved Rutter 0.53.0. The lockfile diff contains only the root package version. Package formatting, all-target/all-feature locked/offline Clippy with `-D warnings`, and Git whitespace checks passed. No tests were rerun for this commit at the user's request; this one-time exception does not supersede the validation recorded for the feature below.
+
+## [2026-12-05T02:58:06-03:00] - Round Floating Drawer Corners - Unreleased
+
+**Context:** Give floating Drawers rounded corners without changing the docked style.
+
+**Challenge:** Keep the fill, children, and swipe grip inside the same curved outline, and preserve the free-edge shadow during drag.
+
+**Decision:** Apply the theme's medium radius to all four floating corners. Clip the panel's fill, content, and grip to that shape and form the gradient shadow from the difference between two rounded shapes. Docked Drawers retain square corners. This is a paint change only: panel bounds, pointer routing, and accessibility geometry remain rectangular.
+
+**Files Changed:** `src/render/{mod.rs,drawer.rs}`, `src/widget/drawer.rs`, `src/engine/runner/drawer_tests.rs`, `examples/widgets/drawer_demo.rs`, `README.md`, and this log.
+
+**Validation:** Sequential stable, locked/offline Cargo: `--lib drawer` passed (16), `--bin rutter drawer` passed (4), and `--lib render::` passed (215, 4 ignored), including raster checks on all four sides, both themes, and 1×/1.5×/2× scales. All-target/all-feature Clippy with `-D warnings`, binary build, package formatting, and Git whitespace checks passed. A native Xephyr X11/OpenGL capture at 320×460 confirmed rounding only in floating mode and a 96-pixel width in both modes. The full suite was not rerun for this paint-only change; Wayland was not checked. No version, dependency, lockfile, generated-file, or index changes.
+
+## [2026-12-05T02:30:03-03:00] - Add Floating Drawers and 30% Demo Side Panels - Unreleased
+
+**Context:** Make the main demo side drawers 30% wide and demonstrate opt-in floating placement on all four edges.
+
+**Challenge:** Keep the requested opening-axis extent and live drag geometry while leaving a visible gap, and keep the demo controls usable in a 96-pixel side panel at 320 pixels.
+
+**Decision:** Add `DrawerOptions::floating` (default `false`). Position the panel inside responsive 2.5% insets without shrinking the full-host extent below the 95% cap; retain the full host for modal scrim, hit routing and dismissal. Keep the free-edge shadow and use the same cap for the drag preview. In the narrow demo panels, use compact captions with full accessible names and open the nested panel from the bottom so its handle does not consume more width. Existing `DrawerOptions` literals that enumerate every field need to add `floating`.
+
+**Files Changed:** `src/widget/drawer.rs`, `src/layout.rs`, `src/engine/runner/drawer_tests.rs`, `examples/widgets/drawer_demo.rs`, `README.md`, and this log.
+
+**Validation:** Sequential stable, locked/offline Cargo with one build job and dev/test debug info disabled. Focused `--lib drawer` (15), `--bin rutter drawer` (4), and the shared spacing check passed. Full `test -p rutter --all-targets --all-features` passed (1,681 passed, 44 ignored), as did `test -p rutter --all-features --doc` (335), all-target/all-feature Clippy with `-D warnings`, binary build, package formatting and Git whitespace checks. Coverage includes four physical edges in LTR/RTL, small hosts, clipped raster and AccessKit bounds, backdrop routing and live drag. Native Xephyr X11/OpenGL at 320×460 confirmed the left panel stayed 96 pixels wide in both modes, moved 8 pixels off the left edge when floating, and the nested panel could be opened and closed by click. Wayland, physical touch and a live screen reader were not tested. Version, dependencies, lockfile, generated files and Git index were unchanged.
+
+## [2026-12-04T13:17:13-03:00] - Add a Subtle Drawer Edge Shadow - Unreleased
+
+**Context:** Visually separate the Drawer from the content behind it.
+
+**Challenge:** The shadow should follow the moving panel without extending the hit target, escaping a nested host, or introducing a filtered layer during drag.
+
+**Decision:** Draw a short, host-clipped gradient along the free edge, between the modal scrim and the panel. Adjust opacity for light and dark surfaces. No layout, input, or public API changes.
+
+**Files Changed:** `src/render/drawer.rs`, `src/render/mod.rs`, `src/engine/runner/drawer_tests.rs`, and this log.
+
+**Validation:** Sequential stable, locked/offline Cargo with one job and dev/test debug info disabled. `test -p rutter --lib drawer` passed (12), `test -p rutter --bin rutter drawer` passed (3), all-target/all-feature Clippy with `-D warnings`, binary build, formatting and Git whitespace checks passed. Raster checks cover all edges, both themes and 1×/1.5×/2×, including clipping and scrim composition. An isolated X11/OpenGL capture confirmed the gradient next to the bottom Drawer in the default dark theme. The full suite was not rerun for this Drawer-only paint change. No changes to version, dependencies, lockfile, generated files or index.
+
+## [2026-12-04T12:38:39-03:00] - Reuse the Drawer Drag Preview Layout - Unreleased
+
+**Context:** Reduce layout work during a Drawer drag after fixing the zero-width demo openers.
+
+**Challenge:** The paint-only preview cloned the full Taffy tree and computed layout on every redraw, even when the pointer position and panel extent had not changed.
+
+**Decision:** Retain a scratch layout for the active gesture and rebuild it only for a new base layout revision or logical viewport size. Reflow it only when the preview extent changes. Keep committed geometry, focus and release handling on the live tree; release and cancellation discard the preview.
+
+**Files Changed:** `src/engine/drawer_runtime.rs`, `src/engine/runner/drawer.rs`, `src/engine/mod.rs`, `src/engine/runner/drawer_tests.rs`, and this log. The accompanying demo opener fix is recorded below.
+
+**Validation:** Sequential stable locked/offline Cargo with one build job and debug info disabled. `test -p rutter --lib drawer` passed (11). `test -p rutter --all-targets --all-features` passed (1,676 passed, 0 failed, 44 ignored), and `test -p rutter --all-features --doc` passed (335). All-target/all-feature Clippy with warnings denied, binary build, package formatting and Git whitespace checks passed. Native X11/OpenGL smoke on a disposable Xephyr display confirmed that the bottom drawer at 800×600 moved from `y=210` to `y=165` and then `y=100` while the mouse was held, and settled at `y=60` after release without further input. This confirms native behavior, not a latency measurement. Wayland and physical touch were not tested. No new API changes beyond the existing Drawer work; version, dependencies, lockfile and index were unchanged.
+
+## [2026-12-04T12:15:32-03:00] - Restore Drawer Demo Pointer Openers - Unreleased
+
+**Context:** The launched Drawer demo showed no openers, and clicking where they belonged did not open a panel.
+
+**Challenge:** The plain `Button` is an unmeasured layout leaf. The wrapping rows supplied a minimum height but no width, so the opener and inline panel actions collapsed horizontally. The first opener measured `(24, 284)–(24, 320)` at 800×600 and could neither paint nor dispatch `Message::Open`. The outside-dismiss checkbox also had no allocated height.
+
+**Decision:** Use measured label content with the demo's existing wrapping rows, retain the labels and callbacks, and give the checkbox a usable height. Keep the controlled Drawer IDs and skip constructing the main and nested panel documents while each is closed, reducing allocation and validation work when the view is reconstructed. No public API or drag implementation changed.
+
+**Files Changed:** `examples/widgets/drawer_demo.rs` and this log.
+
+**Validation:** The new demo hit-test-to-raster regression failed before the fix at the zero-width opener and passed afterward on all four edges, with LTR/RTL, light/dark, widths 320/800 and raster scales 1×/1.5×/2×. Sequential stable, offline, locked Cargo with one job and debug info disabled: `test --bin rutter drawer` (3 passed), `test --lib drawer` (10 passed), `test --bin rutter all_example_sources_use_the_shared_spacing_vocabulary` (1 passed), `build --bin rutter`, and `clippy --bin rutter -- -D warnings`. Formatting and Git whitespace checks passed. Native `rutter drawer` on disposable nested Xephyr/OpenGL: XTEST click `(60, 310)` left the pre-fix window unchanged, while the same click opened the top panel after the fix; window captures also confirmed bottom/nested open and close, and the light `drawer_rtl` launcher opening the physical left edge at 320×460. Input was confined to the disposable display. General lag was not profiled; native drag, Wayland, touch hardware and live assistive technology were outside this check. No dependencies, version, lockfile or index changes; the full suite was not run.
+
+## [2026-12-04T02:31:16-03:00] - Add the Native Drawer Overlay - Unreleased
+
+**Context:** Add a controlled edge panel with nested drawers, three interaction modes, swipe navigation, and vertical snap points.
+
+**Challenge:** Pointer blocking and focus trapping must be independent. Panel content, overlays, scrollbar hits and accessibility must share the host-relative geometry without letting a transient gesture change the published application model.
+
+**Alternatives:** Reusing the centered Modal directly would couple backdrop blocking to focus trapping and require translating its card geometry separately for each edge. Instead, the Drawer has a dedicated edge layout and reuses existing rendering, popup, and scroll infrastructure.
+
+**Decision:** Use an absolute, zero-flow host and a Taffy-positioned panel on a physical edge. Reserve the inward handle strip; mouse and touch gestures preview a temporary layout and commit a typed request on release. Cancelled or stale gestures do not commit. Use app-controlled visibility and vertical snap selection. Modal mode blocks the local backdrop, non-modal mode leaves it interactive, and trap-only mode keeps keyboard focus without taking away background pointer or wheel input. Outside dismissal is independent of Escape and swipe. Nested drawers are bounded by their immediate hosts. Programmatic opening, closing and snap settlement are not animated.
+
+**Files Changed:** Drawer model and geometry in `src/widget/drawer.rs`; runtime, input and tests in `src/engine/{drawer_runtime.rs,runner/drawer.rs,runner/drawer_tests.rs}`; integrations in layout, render, accessibility and widget traversal; `examples/widgets/drawer_demo.rs` and the demo launcher; README and this log.
+
+**Validation:** Sequential locked/offline stable Cargo checks with `CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0`. Focused `cargo +stable test -p rutter --lib drawer --locked --offline -- --test-threads=1` passed (10 tests after the drag preview); `--bin rutter drawer` passed (2 tests), and the shared spacing check passed (1 test). The full suite, `cargo +stable test -p rutter --locked --offline --all-targets --all-features -- --test-threads=2`, passed with **1,674 passed, 0 failed, 44 ignored**; `--all-features --doc` passed with **335 passed**. All-target/all-feature Clippy with `-D warnings`, `cargo +stable fmt -p rutter -- --check` and `git diff --check` passed. Responsive demo geometry covers widths 320/800, a short host, both themes and both directions. Runtime and software raster checks cover focus, pointer/wheel policy, Escape priority, clipping, drag and cancellation; native touch hardware, real screen readers and manual desktop rendering were not checked. No dependency, version, lockfile or generated-file changes. `Widget` and `HitResult` gain public variants; exhaustive matches must be updated. No staging or commit; existing `.gitignore` edits were preserved.
+
 ## [2026-12-04T01:08:16-03:00] - Bump Rutter for Avatar and Avatar Group - 0.52.0
 
 **Context:** Bump the project version and commit the completed Avatar work after the separate Menubar and Badge commits.

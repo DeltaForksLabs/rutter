@@ -72,6 +72,16 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn focus_accessibility_target(&mut self, target: u64) -> bool {
+        // Suggestions are only active for the currently focused input. Their
+        // individual accessibility IDs are not stops in the tab order.
+        if self.engine.runtime_caches.drawer_focus_scope.is_some()
+            && self.focus_search_accessibility_target(target)
+        {
+            return true;
+        }
+        if !self.engine.runtime_caches.drawer_allows_focus(Some(target)) {
+            return false;
+        }
         if self.focus_table_accessibility_target(target) {
             return true;
         }
@@ -99,6 +109,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn accessibility_focus_id_is_live(&self, target: u64) -> bool {
+        if self.engine.runtime_caches.drawer_focus_scope == Some(target) {
+            return true;
+        }
         if self
             .engine
             .runtime_caches

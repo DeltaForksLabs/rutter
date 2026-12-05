@@ -289,6 +289,10 @@ impl<'tree> PopoverHoverVisitor<'tree> {
             Widget::Modal { visible, child, .. } | Widget::Dialog { visible, child, .. } => {
                 *visible && self.captures_pointer_in_first_child(child, node)
             }
+            Widget::Drawer {
+                open: true, child, ..
+            } => crate::widget::drawer::DrawerPanel::get(self.taffy, node, Point::default())
+                .is_some_and(|panel| self.captures_pointer_in_child(child, panel.content_node, 0)),
             _ => false,
         }
     }

@@ -35,6 +35,7 @@ pub(super) fn geometry_work() -> (usize, usize) {
 #[derive(Debug, Default)]
 pub(super) struct ViewportGeometry {
     pub pointer_regions: HashMap<u64, Rect>,
+    pub drawers: Vec<DrawerFrame>,
     pub sliders: HashMap<u64, Rect>,
     pub menubar_controls: HashMap<u64, Rect>,
     pub visible_menubars: HashSet<u64>,
@@ -45,6 +46,17 @@ pub(super) struct ViewportGeometry {
     pub focused_input_rect: Option<Rect>,
     // Nearest live scroll ancestor; portaled branches do not bubble to the page.
     pub focused_scroll: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DrawerFrame {
+    pub id: u64,
+    pub host_node: NodeId,
+    pub host: Rect,
+    pub visible_host: Rect,
+    pub panel: Rect,
+    pub handle: Option<Rect>,
+    pub modal: bool,
 }
 
 pub(super) fn reconcile<Msg>(
@@ -84,6 +96,7 @@ pub(super) fn reconcile<Msg>(
         changed_scrolls: Vec::new(),
     };
     pass.geometry.hidden_focus.clear();
+    pass.geometry.drawers.clear();
     pass.geometry.pointer_regions.clear();
     pass.geometry.sliders.clear();
     pass.geometry.menubar_controls.clear();
@@ -252,6 +265,39 @@ impl GeometryPass<'_> {
                         );
                     }
                 }
+            }
+            Widget::Drawer {
+                open: true,
+                child,
+                options,
+                ..
+            } => {
+                use crate::widget::drawer::{DrawerPanel, handle_rect};
+                let panel = DrawerPanel::get(self.taffy, node, absolute)?;
+                let visible_host = intersection(clip, frame);
+                let clipped_panel = intersection(visible_host, panel.rect);
+                if visible && !visible_host.is_empty() {
+                    self.geometry.drawers.push(DrawerFrame {
+                        id: widget.resolved_id(&self.path)?,
+                        host_node: node,
+                        host: frame,
+                        visible_host,
+                        panel: clipped_panel,
+                        handle: options.swipe_handle.then(|| {
+                            intersection(clipped_panel, handle_rect(options.side, panel.rect))
+                        }),
+                        modal: options.modal,
+                    });
+                }
+                let body_clip = intersection(clipped_panel, panel.body);
+                self.child(
+                    child,
+                    panel.content_node,
+                    panel.body_origin(),
+                    body_clip,
+                    visible && !body_clip.is_empty(),
+                    0,
+                );
             }
             Widget::Modal {
                 visible: shown,

@@ -30,6 +30,9 @@ pub(super) fn needs_item_layout<Msg>(widget: &crate::Widget<'_, Msg>) -> bool {
         | Widget::Accordion { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. }
         | Widget::Tooltip { child, .. }
         | Widget::ContextMenu { child, .. }

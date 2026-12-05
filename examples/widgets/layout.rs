@@ -27,7 +27,10 @@ pub(super) fn page<'a, Message>(title: &str, view: Widget<'a, Message>) -> Widge
             root_children.push(child);
         } else if matches!(
             &child,
-            Widget::Modal { .. } | Widget::Dialog { .. } | Widget::Toast { .. }
+            Widget::Modal { .. }
+                | Widget::Dialog { .. }
+                | Widget::Drawer { .. }
+                | Widget::Toast { .. }
         ) {
             overlays.push(child);
         } else {

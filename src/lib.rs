@@ -92,6 +92,7 @@ pub use widget::{
     CustomAccessibilityNode, CustomAccessibilityRole, CustomAccessibilityState, CustomEventOutcome,
     CustomInteraction, CustomLayout, CustomPaintContext, CustomPoint, CustomPointerEvent,
     CustomSize, CustomWidgetState, CustomWidgetStateError, CustomWidgetV1, DialogPosition,
+    DrawerDismissReason, DrawerEvent, DrawerOptions, DrawerSide, DrawerSnapError, DrawerSnapPoints,
     GridSection, GridSectionMetrics, GridSections, GridSectionsError, InputState,
     KeyedVirtualItems, KeyedVirtualItemsError, MAX_CUSTOM_WIDGET_STATE_BYTES, VirtualItemKey,
     VirtualItemKeyError, VirtualSelection, VirtualSelectionWith, Widget, WidgetConfigError,

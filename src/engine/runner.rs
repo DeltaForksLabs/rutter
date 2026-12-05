@@ -80,6 +80,9 @@ mod captured_search_tests;
 mod carousel_regressions;
 mod counter;
 mod custom;
+mod drawer;
+#[cfg(test)]
+mod drawer_tests;
 mod dropdown_keyboard;
 mod dropdown_pointer;
 #[cfg(test)]
@@ -769,23 +772,29 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
         }
         match event {
             WindowEvent::CloseRequested => {
+                self.cancel_drawer_capture();
                 self.native_menu = None;
                 self.engine.cancel_slider_drag();
                 self.cancel_pointer_region_capture(crate::DragCancelReason::SurfaceClosed);
                 el.exit();
             }
-            WindowEvent::SurfaceResized(size) if size.width > 0 && size.height > 0 => {
+            WindowEvent::SurfaceResized(size) => {
+                self.cancel_drawer_capture();
+                if size.width == 0 || size.height == 0 {
+                    return;
+                }
                 if let Err(error) = self.engine.handle_resize(size) {
                     self.terminate_for_error(el, error.into());
                 }
                 self.redraw();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.cancel_drawer_capture();
                 self.engine.update_scale(scale_factor);
                 self.redraw();
             }
             WindowEvent::ModifiersChanged(m) => self.engine.modifiers = m,
-            WindowEvent::Ime(Ime::Commit(text)) => {
+            WindowEvent::Ime(Ime::Commit(text)) if self.engine.drawer_capture.is_none() => {
                 if let Err(error) = self.refresh_layout_before_keyboard_input() {
                     self.terminate_for_error(el, error);
                     return;
@@ -798,6 +807,10 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 ..
             } => {
                 self.update_cursor_position(position);
+                if self.engine.drawer_capture.is_some() {
+                    self.move_drawer_capture(PointerKind::Mouse, position);
+                    return;
+                }
                 if let Err(error) = self.refresh_pointer_region_hover(false) {
                     self.terminate_for_error(el, error.into());
                     return;
@@ -941,6 +954,9 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
             ) =>
             {
                 self.update_cursor_position(position);
+                if self.engine.drawer_capture.is_some() {
+                    return;
+                }
                 self.mouse_down = button == winit::event::MouseButton::Left;
                 if button == winit::event::MouseButton::Left {
                     self.counter_hold_repeat = None;
@@ -1220,6 +1236,15 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                     }
                 }
 
+                let drawer_outside = if button == MouseButton::Left
+                    && search_overlay_hit.is_none()
+                    && select_overlay_hit.is_none()
+                    && popover_overlay_hit.is_none()
+                {
+                    self.engine.runtime_caches.outside_drawer_at(cursor)
+                } else {
+                    None
+                };
                 if let Some(search_hit) = search_overlay_hit {
                     match search_hit {
                         SearchOverlayHit::Suggestion { id, index } => {
@@ -1283,6 +1308,12 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 {
                     self.close_all_selects();
                     self.begin_scroll_drag(hit);
+                    if let Some(id) = drawer_outside {
+                        self.send_drawer_event(
+                            id,
+                            crate::DrawerEvent::Dismiss(crate::DrawerDismissReason::OutsidePress),
+                        );
+                    }
                     return;
                 }
 
@@ -1318,6 +1349,17 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                             width,
                             height,
                         } => {
+                            if !self.engine.runtime_caches.drawer_allows_focus(Some(id)) {
+                                if let Some(drawer) = drawer_outside {
+                                    self.send_drawer_event(
+                                        drawer,
+                                        crate::DrawerEvent::Dismiss(
+                                            crate::DrawerDismissReason::OutsidePress,
+                                        ),
+                                    );
+                                }
+                                return;
+                            }
                             let selected_drag = button == MouseButton::Left
                                 && !is_double
                                 && self.arm_selected_text_drag(
@@ -1461,6 +1503,10 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                                 self.engine.layout_dirty = true;
                             }
                         }
+                        HitResult::DrawerConsume => {}
+                        HitResult::DrawerHandle(id) => {
+                            self.begin_drawer_capture(id, PointerKind::Mouse, cursor);
+                        }
                         HitResult::VListSelect { id, index } => {
                             if button == winit::event::MouseButton::Left {
                                 self.focus_widget(Some(id));
@@ -1588,6 +1634,12 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                     self.close_all_selects();
                     self.redraw();
                 }
+                if let Some(id) = drawer_outside {
+                    self.send_drawer_event(
+                        id,
+                        crate::DrawerEvent::Dismiss(crate::DrawerDismissReason::OutsidePress),
+                    );
+                }
             }
             WindowEvent::PointerButton {
                 state: ElementState::Released,
@@ -1598,6 +1650,17 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.update_cursor_position(position);
                 self.mouse_down = false;
                 self.counter_hold_repeat = None;
+                match self.release_drawer_capture(PointerKind::Mouse, position) {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.terminate_for_error(el, error);
+                        return;
+                    }
+                }
+                if self.engine.drawer_capture.is_some() {
+                    return;
+                }
                 let selected_text_clicked = self.release_pending_selected_text_drag();
                 let pointer_region_released = match self.release_pointer_region_capture() {
                     Ok(released) => released,
@@ -1619,10 +1682,44 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                     self.redraw();
                 }
             }
+            WindowEvent::PointerButton {
+                state,
+                button: ButtonSource::Touch { finger_id, .. },
+                position,
+                ..
+            } => {
+                let pointer = PointerKind::Touch(finger_id);
+                let result = if state == ElementState::Pressed {
+                    self.touch_drawer_press(pointer, position)
+                } else {
+                    self.release_drawer_capture(pointer, position).map(|_| ())
+                };
+                if let Err(error) = result {
+                    self.terminate_for_error(el, error);
+                }
+            }
+            WindowEvent::PointerMoved {
+                position,
+                source: PointerSource::Touch { finger_id, .. },
+                ..
+            } => {
+                self.move_drawer_capture(PointerKind::Touch(finger_id), position);
+            }
+            WindowEvent::PointerLeft {
+                kind: PointerKind::Touch(finger),
+                ..
+            } if self.drawer_has_pointer(PointerKind::Touch(finger)) => {
+                self.cancel_drawer_capture();
+            }
             WindowEvent::PointerLeft {
                 kind: PointerKind::Mouse,
                 ..
             } => {
+                if self.drawer_has_pointer(PointerKind::Mouse) {
+                    self.cancel_drawer_capture();
+                } else if self.engine.drawer_capture.is_some() {
+                    return;
+                }
                 if let Err(error) = self.refresh_pointer_region_hover(true) {
                     self.terminate_for_error(el, error.into());
                     return;
@@ -1642,6 +1739,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.custom_pointer_capture = None;
             }
             WindowEvent::Focused(false) => {
+                self.cancel_drawer_capture();
                 self.mouse_down = false;
                 self.pending_selected_text_drag = None;
                 self.counter_hold_repeat = None;
@@ -1656,7 +1754,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 }
                 self.custom_pointer_capture = None;
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, .. } if self.engine.drawer_capture.is_none() => {
                 let dropdown_target = match self.refresh_dropdown_scroll_target() {
                     Ok(target) => target,
                     Err(error) => {
@@ -1687,8 +1785,19 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if self.engine.drawer_capture.is_some()
+                    && event.logical_key != Key::Named(NamedKey::Escape)
+                {
+                    return;
+                }
                 if let Err(error) = self.refresh_layout_before_keyboard_input() {
                     self.terminate_for_error(el, error);
+                    return;
+                }
+                if event.logical_key == Key::Named(NamedKey::Escape)
+                    && !self.engine.runtime_caches.drawers.is_empty()
+                {
+                    self.handle_key(&event.logical_key, event.repeat);
                     return;
                 }
                 if self.handle_application_shortcut(&event) || self.handle_text_commit(&event) {
@@ -2056,6 +2165,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn focus_widget_with_reveal(&mut self, focus_id: Option<u64>, reveal: bool) {
+        if !self.engine.runtime_caches.drawer_allows_focus(focus_id) {
+            return;
+        }
         self.menubar_focus_changed(focus_id, reveal);
         let retained_menu = focus_id
             .and_then(|id| self.dropdown_focus_target(id))
@@ -3037,10 +3149,15 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         if self.handle_menubar_key(key) {
             return;
         }
-        if self.engine.focused_widget_id.is_none() && self.handle_scroll_navigation_key(key) {
+        let drawer_traps_focus = self.engine.runtime_caches.drawer_focus_scope.is_some();
+        if !drawer_traps_focus
+            && self.engine.focused_widget_id.is_none()
+            && self.handle_scroll_navigation_key(key)
+        {
             return;
         }
-        if self.engine.focused_widget_id.is_none()
+        if !drawer_traps_focus
+            && self.engine.focused_widget_id.is_none()
             && let Some(sid) = self.engine.active_scroll_id
         {
             if self.handle_section_grid_key(sid, key) {
@@ -3194,6 +3311,18 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                 self.redraw();
                 return;
             }
+            if !self.engine.runtime_caches.drawers.is_empty() {
+                let popup_open = self.engine.any_popover_open()
+                    || self.engine.any_context_menu_open()
+                    || self
+                        .engine
+                        .widget_states
+                        .values()
+                        .any(|state| state.as_select().is_some_and(|select| select.is_open));
+                if !popup_open && self.dismiss_front_drawer() {
+                    return;
+                }
+            }
             self.close_all_selects();
             self.engine.close_all_context_menus();
             self.dismiss_open_popovers();
@@ -3272,7 +3401,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             return;
         }
         let shift = self.engine.modifiers.state().shift_key();
-        let next = match self.engine.focused_widget_id {
+        let next = match self.engine.focused_widget_id.filter(|id| {
+            Some(*id) != self.engine.runtime_caches.drawer_focus_scope || ids.contains(id)
+        }) {
             Some(cur) => {
                 let n = ids.len();
                 let i = ids.iter().position(|&x| x == cur).unwrap_or(0);

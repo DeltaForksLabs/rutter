@@ -8,6 +8,7 @@
 mod change_callback;
 mod counter;
 pub mod custom;
+pub(crate) mod drawer;
 mod grid_sections;
 pub(crate) mod id;
 mod virtual_items;
@@ -40,6 +41,9 @@ pub use custom::{
     CustomAccessibilityState, CustomEventOutcome, CustomInteraction, CustomLayout,
     CustomPaintContext, CustomPoint, CustomPointerEvent, CustomSize, CustomWidgetState,
     CustomWidgetStateError, CustomWidgetV1, MAX_CUSTOM_WIDGET_STATE_BYTES,
+};
+pub use drawer::{
+    DrawerDismissReason, DrawerEvent, DrawerOptions, DrawerSide, DrawerSnapError, DrawerSnapPoints,
 };
 pub(crate) use virtual_items::interactive_item_disabled;
 pub use virtual_items::{
@@ -581,6 +585,7 @@ pub(crate) enum WidgetIdTag {
     AvatarGroup = 60,
     AvatarMember = 61,
     AvatarCounter = 62,
+    Drawer = 63,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1084,6 +1089,15 @@ pub enum Widget<'a, Msg> {
         child: Box<Widget<'a, Msg>>,
         on_dismiss: Option<Msg>,
         style: Style,
+    },
+    /// Controlled native edge overlay; construct with [`Widget::drawer`].
+    Drawer {
+        id: u64,
+        label: &'a str,
+        open: bool,
+        options: DrawerOptions<'a>,
+        child: Box<Widget<'a, Msg>>,
+        on_event: ChangeCallback<DrawerEvent, Msg>,
     },
     Dialog {
         id: u64,
@@ -2382,6 +2396,28 @@ impl<'a, Msg> Widget<'a, Msg> {
         }
     }
 
+    /// Adds a zero-flow overlay to its parent. Place it after the parent's
+    /// ordinary children; the parent must have a nonzero layout size without it.
+    /// A drawer inside the panel body is bounded by its own immediate host.
+    /// Provide a [`Widget::ScrollView`] in the body for overflowing content.
+    /// `label` is the accessible name. Swipes commit on pointer release.
+    pub fn drawer(
+        label: &'a str,
+        open: bool,
+        options: DrawerOptions<'a>,
+        child: Widget<'a, Msg>,
+        on_event: impl Fn(DrawerEvent) -> Msg + Send + Sync + 'static,
+    ) -> Self {
+        Self::Drawer {
+            id: AUTO_ID,
+            label,
+            open,
+            options,
+            child: Box::new(child),
+            on_event: ChangeCallback::new(on_event),
+        }
+    }
+
     pub fn modal(
         visible: bool,
         child: Widget<'a, Msg>,
@@ -3201,6 +3237,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             | Self::TabBar { id: slot, .. }
             | Self::TabBarWith { id: slot, .. }
             | Self::Modal { id: slot, .. }
+            | Self::Drawer { id: slot, .. }
             | Self::Dialog { id: slot, .. }
             | Self::Toast { id: slot, .. }
             | Self::ContextMenu { id: slot, .. }
@@ -3324,6 +3361,7 @@ impl<'a, Msg> Widget<'a, Msg> {
                 (Some(*id), WidgetIdTag::TabBar, "TabBar")
             }
             Self::Modal { id, .. } => (Some(*id), WidgetIdTag::Modal, "Modal"),
+            Self::Drawer { id, .. } => (Some(*id), WidgetIdTag::Drawer, "Drawer"),
             Self::Dialog { id, .. } => (Some(*id), WidgetIdTag::Dialog, "Dialog"),
             Self::Toast { id, .. } => (Some(*id), WidgetIdTag::Toast, "Toast"),
             Self::ContextMenu { id, .. } => (Some(*id), WidgetIdTag::ContextMenu, "ContextMenu"),

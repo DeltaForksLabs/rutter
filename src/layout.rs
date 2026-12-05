@@ -338,6 +338,26 @@ impl LayoutBlueprint {
                     Self::leaf(Some(resolved_id), style)
                 }
             }
+            Widget::Drawer {
+                open,
+                options,
+                child,
+                ..
+            } => {
+                let id = widget.resolved_id(path);
+                let mut host = drawer_fill_style();
+                if !open {
+                    host.display = Display::None;
+                    return Self::leaf(id, host);
+                }
+                path.push(0);
+                let content = Self::from_widget_with_path(child, path);
+                path.pop();
+                let (panel, body) = drawer_panel_styles(*options);
+                let body = Self::with_children(None, body, vec![content]);
+                let panel = Self::with_children(None, panel, vec![body]);
+                Self::with_children(id, host, vec![panel])
+            }
             Widget::Modal {
                 child,
                 style,
@@ -1092,6 +1112,54 @@ fn apply_known_rich_text_size(known: Size<Option<f32>>, measured: RichTextMetric
         width: known.width.unwrap_or(measured.width),
         height: known.height.unwrap_or(measured.height),
     }
+}
+
+fn drawer_fill_style() -> Style {
+    Style {
+        position: Position::Absolute,
+        inset: Rect::zero(),
+        flex_direction: FlexDirection::Column,
+        ..Style::default()
+    }
+}
+
+fn drawer_panel_styles(options: crate::DrawerOptions<'_>) -> (Style, Style) {
+    use crate::DrawerSide;
+    let mut panel = drawer_fill_style();
+    let mut body = drawer_fill_style();
+    if options.floating {
+        panel.inset = Rect::percent(options.edge_gap_fraction());
+    }
+    let extent = Dimension::percent(options.panel_fraction());
+    let handle = LengthPercentageAuto::length(if options.swipe_handle {
+        crate::widget::drawer::HANDLE_DEPTH
+    } else {
+        0.0
+    });
+    if options.side.vertical() {
+        panel.size.height = extent;
+    } else {
+        panel.size.width = extent;
+    }
+    match options.side {
+        DrawerSide::Left => {
+            panel.inset.right = LengthPercentageAuto::auto();
+            body.inset.right = handle;
+        }
+        DrawerSide::Right => {
+            panel.inset.left = LengthPercentageAuto::auto();
+            body.inset.left = handle;
+        }
+        DrawerSide::Top => {
+            panel.inset.bottom = LengthPercentageAuto::auto();
+            body.inset.bottom = handle;
+        }
+        DrawerSide::Bottom => {
+            panel.inset.top = LengthPercentageAuto::auto();
+            body.inset.top = handle;
+        }
+    }
+    (panel, body)
 }
 
 fn overlay_style(style: &Style) -> Style {

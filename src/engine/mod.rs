@@ -7,6 +7,7 @@
 
 mod breadcrumb_runtime;
 pub mod cursor;
+mod drawer_runtime;
 mod dropdown_menu_runtime;
 pub mod gpu;
 pub(crate) mod grid_geometry;
@@ -172,6 +173,7 @@ fn contains_live_clock_child<Msg>(widget: &Widget<Msg>) -> bool {
         Widget::Modal { visible, child, .. } | Widget::Dialog { visible, child, .. } => {
             *visible && contains_live_clock(child)
         }
+        Widget::Drawer { open, child, .. } => *open && contains_live_clock(child),
         Widget::Popover {
             anchor,
             content,
@@ -231,6 +233,9 @@ fn collect_toast_runtime_updates_impl<Msg>(
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             collect_toast_runtime_updates_impl(child, out, path);
@@ -255,9 +260,18 @@ fn collect_toast_runtime_updates_impl<Msg>(
     }
 }
 
+#[cfg(test)]
 fn collect_focus_order<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>) -> bool {
+    collect_focus_order_with_drawer(widget, out, &mut None)
+}
+
+fn collect_focus_order_with_drawer<Msg>(
+    widget: &Widget<Msg>,
+    out: &mut Vec<u64>,
+    drawer_scope: &mut Option<u64>,
+) -> bool {
     let mut path = Vec::new();
-    if collect_overlay_focus_scope(widget, out, &mut path) {
+    if collect_overlay_focus_scope(widget, out, &mut path, drawer_scope) {
         return true;
     }
     collect_focus_order_impl(widget, out, &mut path);
@@ -268,13 +282,14 @@ fn collect_overlay_focus_scope<Msg>(
     widget: &Widget<Msg>,
     out: &mut Vec<u64>,
     path: &mut Vec<usize>,
+    drawer_scope: &mut Option<u64>,
 ) -> bool {
     match widget {
         Widget::Disabled { .. } => false,
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             for (index, child) in children.iter().enumerate().rev() {
                 path.push(index);
-                let found = collect_overlay_focus_scope(child, out, path);
+                let found = collect_overlay_focus_scope(child, out, path, drawer_scope);
                 path.pop();
                 if found {
                     return true;
@@ -290,7 +305,7 @@ fn collect_overlay_focus_scope<Msg>(
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. } => {
             path.push(0);
-            let found = collect_overlay_focus_scope(child, out, path);
+            let found = collect_overlay_focus_scope(child, out, path, drawer_scope);
             path.pop();
             found
         }
@@ -302,14 +317,14 @@ fn collect_overlay_focus_scope<Msg>(
         } => {
             if *open {
                 path.push(1);
-                let found = collect_overlay_focus_scope(content, out, path);
+                let found = collect_overlay_focus_scope(content, out, path, drawer_scope);
                 path.pop();
                 if found {
                     return true;
                 }
             }
             path.push(0);
-            let found = collect_overlay_focus_scope(anchor, out, path);
+            let found = collect_overlay_focus_scope(anchor, out, path, drawer_scope);
             path.pop();
             found
         }
@@ -320,9 +335,30 @@ fn collect_overlay_focus_scope<Msg>(
                 return false;
             }
             path.push(0);
-            let found = collect_overlay_focus_scope(child, out, path);
+            let found = collect_overlay_focus_scope(child, out, path, drawer_scope);
             path.pop();
             found
+        }
+        Widget::Drawer {
+            open: true,
+            child,
+            options,
+            ..
+        } => {
+            let id = widget.resolved_id(path).unwrap();
+            path.push(0);
+            let found = collect_overlay_focus_scope(child, out, path, drawer_scope);
+            if !found && options.traps_focus() {
+                collect_focus_order_impl(child, out, path);
+                if out.is_empty() {
+                    out.push(id);
+                }
+            }
+            path.pop();
+            if options.traps_focus() && drawer_scope.is_none() {
+                *drawer_scope = Some(id);
+            }
+            found || options.traps_focus()
         }
         Widget::Modal { visible, child, .. } => {
             if !visible {
@@ -330,7 +366,7 @@ fn collect_overlay_focus_scope<Msg>(
             }
             let first_focus_index = out.len();
             path.push(0);
-            let found = collect_overlay_focus_scope(child, out, path);
+            let found = collect_overlay_focus_scope(child, out, path, drawer_scope);
             if !found {
                 collect_focus_order_impl(child, out, path);
             }
@@ -477,7 +513,14 @@ fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path:
                 path.pop();
             }
         }
-        Widget::Modal { visible, child, .. } if *visible => {
+        Widget::Modal {
+            visible: true,
+            child,
+            ..
+        }
+        | Widget::Drawer {
+            open: true, child, ..
+        } => {
             path.push(0);
             collect_focus_order_impl(child, out, path);
             path.pop();
@@ -866,6 +909,9 @@ impl<Msg> std::fmt::Debug for PointerRegionRuntime<Msg> {
 #[derive(Debug)]
 struct WidgetRuntimeCaches<Msg: Clone> {
     viewport_geometry: scroll_runtime::ViewportGeometry,
+    drawers: HashMap<u64, drawer_runtime::DrawerRuntime<Msg>>,
+    drawer_focus_scope: Option<u64>,
+    drawer_return_focus: Option<u64>,
     input_order: Vec<u64>,
     focus_order: Vec<u64>,
     breadcrumb_focus: HashMap<u64, Vec<u64>>,
@@ -922,6 +968,9 @@ impl<Msg: Clone> Default for WidgetRuntimeCaches<Msg> {
     fn default() -> Self {
         Self {
             viewport_geometry: scroll_runtime::ViewportGeometry::default(),
+            drawers: HashMap::new(),
+            drawer_focus_scope: None,
+            drawer_return_focus: None,
             input_order: Vec::new(),
             focus_order: Vec::new(),
             breadcrumb_focus: HashMap::new(),
@@ -964,6 +1013,13 @@ impl<Msg: Clone> Default for WidgetRuntimeCaches<Msg> {
 
 impl<Msg: Clone> WidgetRuntimeCaches<Msg> {
     fn reconcile_control_generations(&mut self, previous: &Self, generation: u64) {
+        for (id, drawer) in &mut self.drawers {
+            drawer.generation = previous
+                .drawers
+                .get(id)
+                .filter(|old| drawer.options() == old.options())
+                .map_or(generation, |old| old.generation);
+        }
         for (id, slider) in &mut self.sliders {
             slider.generation = previous
                 .sliders
@@ -981,6 +1037,9 @@ impl<Msg: Clone> WidgetRuntimeCaches<Msg> {
 
     fn clear(&mut self) {
         self.viewport_geometry = scroll_runtime::ViewportGeometry::default();
+        self.drawers.clear();
+        self.drawer_focus_scope = None;
+        self.drawer_return_focus = None;
         self.input_order.clear();
         self.focus_order.clear();
         self.breadcrumb_focus.clear();
@@ -1041,6 +1100,9 @@ fn sync_menu_visibility<Msg: Clone>(
 }
 
 fn runtime_focus_is_live<Msg: Clone>(caches: &WidgetRuntimeCaches<Msg>, id: u64) -> bool {
+    if caches.drawer_focus_scope == Some(id) {
+        return true;
+    }
     // Pointer overflow scrolling may hide the roving trigger locally. Keep its
     // keyboard position; the next focus/navigation action reveals it. This local
     // exception does not retain focus after an ancestor clips out the whole bar.
@@ -1181,7 +1243,12 @@ fn first_live_focus_id<Msg: Clone>(caches: &WidgetRuntimeCaches<Msg>) -> Option<
         .focus_order
         .iter()
         .copied()
-        .find(|id| runtime_focus_is_live(caches, *id))
+        .find(|id| {
+            runtime_focus_is_live(caches, *id)
+                && (caches.drawer_focus_scope.is_none()
+                    || !caches.viewport_geometry.hidden_focus.contains(id))
+        })
+        .or(caches.drawer_focus_scope)
 }
 
 fn insert_runtime_entry<V>(
@@ -1494,6 +1561,9 @@ fn collect_interactive_virtual_children<Msg>(
         | Widget::ContextMenu { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             collect_interactive_virtual_liveness(
@@ -1721,6 +1791,9 @@ fn append_interactive_child_focuses<Msg>(
         | Widget::ContextMenu { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             append_interactive_virtual_focus_order(child, states, focus_order, path);
@@ -2086,6 +2159,7 @@ pub struct RutterEngine<A: AppLogic> {
     runtime_cache_scratch: WidgetRuntimeCaches<A::Message>,
     pub last_root_node: NodeId,
     pub layout_dirty: bool,
+    drawer_capture: Option<drawer_runtime::DrawerCapture>,
     // Native surfaces must notice reconciliation performed by another input
     // path, even after that path has consumed layout_dirty.
     layout_revision: u64,
@@ -2194,6 +2268,7 @@ impl<A: AppLogic> RutterEngine<A> {
             taffy,
             last_root_node: root,
             layout_dirty: true,
+            drawer_capture: None,
             layout_revision: 0,
             app_state,
             input_states: HashMap::new(),
@@ -2303,6 +2378,7 @@ impl<A: AppLogic> RutterEngine<A> {
     }
 
     pub(crate) fn release_surface(&mut self) {
+        self.drawer_capture = None;
         self.cancel_slider_drag();
         self.accessibility_adapter = None;
         self.accessibility_actions.retire_generation();
@@ -2777,6 +2853,13 @@ impl<A: AppLogic> RutterEngine<A> {
         self.try_ensure_layout(size)
     }
 
+    fn logical_layout_size(&self, size: PhysicalSize<u32>) -> PhysicalSize<u32> {
+        PhysicalSize::new(
+            (size.width as f32 / self.scale_factor) as u32,
+            (size.height as f32 / self.scale_factor) as u32,
+        )
+    }
+
     pub fn try_ensure_layout(&mut self, size: PhysicalSize<u32>) -> Result<(), WidgetIdError> {
         if !self.layout_dirty {
             self.reconcile_viewport_geometry(size, self.pending_focus_reveal)?;
@@ -2786,10 +2869,7 @@ impl<A: AppLogic> RutterEngine<A> {
             reconcile_context_menu_owners(&self.runtime_caches, &mut self.widget_states);
             return Ok(());
         }
-        let logical = PhysicalSize::new(
-            (size.width as f32 / self.scale_factor) as u32,
-            (size.height as f32 / self.scale_factor) as u32,
-        );
+        let logical = self.logical_layout_size(size);
         let theme = A::theme_for(&self.app_state);
         let widget_tree = A::view(&mut self.app_state);
         validate_runtime_reconstruction(self.widget_id_snapshot.as_ref(), &widget_tree)?;
@@ -2843,8 +2923,11 @@ impl<A: AppLogic> RutterEngine<A> {
                 .contains_key(id)
         });
         close_inactive_selects(&self.runtime_cache_scratch, &mut self.widget_states);
-        let overlay_focus_scope =
-            collect_focus_order(&widget_tree, &mut self.runtime_cache_scratch.focus_order);
+        let overlay_focus_scope = collect_focus_order_with_drawer(
+            &widget_tree,
+            &mut self.runtime_cache_scratch.focus_order,
+            &mut self.runtime_cache_scratch.drawer_focus_scope,
+        );
         append_interactive_virtual_focus_order(
             &widget_tree,
             &self.widget_states,
@@ -2884,10 +2967,31 @@ impl<A: AppLogic> RutterEngine<A> {
             &self.runtime_cache_scratch,
             &mut self.widget_states,
         );
+        let previous_drawer_scope = self.runtime_caches.drawer_focus_scope;
+        let next_drawer_scope = self.runtime_cache_scratch.drawer_focus_scope;
+        if next_drawer_scope.is_some() {
+            self.runtime_cache_scratch.drawer_return_focus = if previous_drawer_scope.is_some() {
+                self.runtime_caches.drawer_return_focus
+            } else {
+                self.focused_widget_id
+            };
+        } else if previous_drawer_scope.is_some()
+            && !overlay_focus_scope
+            && let Some(id) = self.runtime_caches.drawer_return_focus
+            && runtime_focus_is_live(&self.runtime_cache_scratch, id)
+            && !self
+                .runtime_cache_scratch
+                .viewport_geometry
+                .hidden_focus
+                .contains(&id)
+        {
+            self.focused_widget_id = Some(id);
+        }
         let focus_outside_overlay = overlay_focus_scope
-            && self
-                .focused_widget_id
-                .is_none_or(|id| !runtime_focus_is_live(&self.runtime_cache_scratch, id));
+            && self.focused_widget_id.is_none_or(|id| {
+                !runtime_focus_is_live(&self.runtime_cache_scratch, id)
+                    || !self.runtime_cache_scratch.drawer_allows_focus(Some(id))
+            });
         let menubar_focus = menubar_runtime::replacement_focus(
             &self.runtime_caches,
             &self.runtime_cache_scratch,
@@ -3079,7 +3183,7 @@ impl<A: AppLogic> RutterEngine<A> {
             {
                 input.snapshot();
             }
-            self.focused_widget_id = None;
+            self.focused_widget_id = self.runtime_caches.drawer_focus_scope;
             self.runtime_caches.viewport_geometry.focused_input_rect = None;
         }
     }
@@ -4235,6 +4339,38 @@ impl<A: AppLogic> RutterEngine<A> {
                     path.pop();
                 }
             }
+            Widget::Drawer {
+                open: true,
+                child,
+                options,
+                on_event,
+                ..
+            } => {
+                if !traversal.disabled {
+                    runtime_caches.drawers.insert(
+                        widget.resolved_id(path).unwrap(),
+                        drawer_runtime::DrawerRuntime::new(*options, on_event.clone()),
+                    );
+                }
+                let panel = traversal.node.and_then(|node| {
+                    crate::widget::drawer::DrawerPanel::get(sources.taffy, node, abs_pos)
+                });
+                path.push(0);
+                Self::sync_runtime_metadata_impl(
+                    runtime_caches,
+                    widget_states,
+                    selection_states,
+                    sources,
+                    child,
+                    RuntimeMetadataTraversal {
+                        node: panel.as_ref().map(|panel| panel.content_node),
+                        abs: panel.map_or(abs_pos, |panel| panel.body_origin()),
+                        ..traversal
+                    },
+                    path,
+                )?;
+                path.pop();
+            }
             Widget::Container { child, .. }
             | Widget::Accordion { child, .. }
             | Widget::Dialog { child, .. }
@@ -4523,6 +4659,11 @@ impl<A: AppLogic> RutterEngine<A> {
         self.maybe_snapshot();
         self.try_ensure_widget_states()?;
         self.try_ensure_layout(phys)?;
+        let _ = self.prepare_drawer_preview(phys);
+        let drawer_preview = self
+            .drawer_capture
+            .as_ref()
+            .and_then(drawer_runtime::DrawerCapture::preview_tree);
 
         let theme = A::theme_for(&self.app_state);
         let widget_tree = A::view(&mut self.app_state);
@@ -4567,7 +4708,7 @@ impl<A: AppLogic> RutterEngine<A> {
 
             draw_widgets_with_cache_and_custom_state(
                 canvas,
-                &self.taffy,
+                drawer_preview.unwrap_or(&self.taffy),
                 self.last_root_node,
                 &widget_tree,
                 &mut self.font_system.borrow_mut(),

@@ -207,6 +207,7 @@ impl WidgetIdVisitor {
             | Widget::Tooltip { child, .. }
             | Widget::Accordion { child, .. }
             | Widget::Modal { child, .. }
+            | Widget::Drawer { child, .. }
             | Widget::Dialog { child, .. }
             | Widget::ContextMenu { child, .. } => self.visit_single(child, 0),
             Widget::Popover {

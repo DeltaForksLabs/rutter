@@ -487,6 +487,7 @@ impl InteractiveItemEligibility<'_> {
             | Widget::ButtonContent { child, .. }
             | Widget::Accordion { child, .. }
             | Widget::Modal { child, .. }
+            | Widget::Drawer { child, .. }
             | Widget::Dialog { child, .. }
             | Widget::ContextMenu { child, .. } => {
                 path.push(0);

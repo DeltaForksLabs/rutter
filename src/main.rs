@@ -20,6 +20,8 @@
 //   cargo run -- counter
 //   cargo run -- dialog
 //   cargo run -- drag_drop
+//   cargo run -- drawer
+//   cargo run -- drawer_rtl
 //   cargo run -- dropdown_menu
 //   cargo run -- dynamic_island
 //   cargo run -- form           # complete demo (default)
@@ -71,6 +73,8 @@ fn main() {
         "counter" => widget_examples::counter_demo::run(),
         "dialog" => widget_examples::dialog_demo::run(),
         "drag_drop" => widget_examples::drag_drop_demo::run(),
+        "drawer" => widget_examples::drawer_demo::run(),
+        "drawer_rtl" => widget_examples::drawer_demo::run_rtl(),
         "dropdown_menu" => widget_examples::dropdown_menu_demo::run(),
         "dynamic_island" => widget_examples::dynamic_island_demo::run(),
         "form" => widget_examples::form_demo::run(),

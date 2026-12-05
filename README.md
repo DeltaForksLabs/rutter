@@ -108,7 +108,14 @@ The framework is still evolving, but it already includes a broad set of widgets,
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.52.0.** This version adds [Avatar and Avatar Group](#avatar-and-avatar-group),
+**Current version: 0.53.0.** This version adds [Drawer](#drawer), a controlled
+overlay that can open from any physical edge, dock flush, or float with rounded
+corners. It supports nesting, modal and non-modal interaction, and mouse and
+touch swipes with vertical snap points. Run `cargo run -- drawer` or
+`cargo run -- drawer_rtl` to try it. See the Drawer section for source
+compatibility notes. No new dependencies or stored-data migration are required.
+
+**Version 0.52.0** added [Avatar and Avatar Group](#avatar-and-avatar-group),
 [Badge](#badge) and [Menubar](#menubar). Avatars support image fallbacks, named
 sizes, status and notification indicators, and an optional user-action dropdown.
 Run `cargo run -- avatar` or `cargo run -- avatar_rtl` to try it.
@@ -1570,6 +1577,7 @@ need arms for the new `Widget::Avatar`, `Widget::AvatarGroup` and
 - `TabBar`
 - `Modal`
 - `Dialog`
+- `Drawer`
 - `Toast`
 - `ContextMenu`
 - `DropdownMenu`
@@ -1904,6 +1912,74 @@ consumers matching public hit-test results. Decoration delegates semantic kind,
 identity, activation and submenu paths to its enclosed entry; it adds no menu
 navigation level. No dependency, stored-data migration or version change is
 required by this unreleased feature.
+
+### Drawer
+
+`Widget::drawer(label, open, options, child, on_event)` adds a panel over an
+existing view without taking up space in normal layout. Place it after the
+other children of a sized `Row` or `Column`, outside the main page's
+`ScrollView`. Give it a stable ID across open and closed views. Configure the
+panel's extent as a fraction of that host; place overflowing panel content in
+its own `ScrollView`.
+
+```rust
+use rutter::{DrawerEvent, DrawerOptions, DrawerSide, DrawerSnapPoints, Widget};
+
+fn panel<'a>(open: bool, snap: usize, content: Widget<'a, DrawerEvent>)
+    -> Widget<'a, DrawerEvent>
+{
+    Widget::drawer(
+        "Filters",
+        open,
+        DrawerOptions {
+            side: DrawerSide::Bottom,
+            floating: true,
+            snap_points: Some(DrawerSnapPoints::new(&[0.35, 0.65, 0.9], snap).unwrap()),
+            ..DrawerOptions::default()
+        },
+        content,
+        |event| event,
+    ).with_id(960)
+}
+```
+
+| Mode | Backdrop input and scrolling | Keyboard focus |
+| --- | --- | --- |
+| `modal: true` (default) | Backdrop is dimmed and blocked within the host | Trapped inside |
+| `modal: false, trap_focus: false` | Background stays interactive | Not trapped |
+| `modal: false, trap_focus: true` | Background stays interactive | Trapped inside |
+
+- **Edges and nesting:** `Top`, `Right`, `Bottom` and `Left` are physical edges,
+  even in RTL. Widget content follows the app's direction. A nested drawer can
+  be placed after the controls inside the parent's panel; it is bounded by its
+  own immediate host. Escape gives open menus priority and then requests
+  dismissal of the frontmost drawer.
+- **Floating panel:** Set `floating: true` for rounded corners and a responsive
+  gap around the panel. The gap is 2.5% of the host dimension on each axis.
+  The opening-axis extent (including a vertical snap height) is still a
+  fraction of the full host and is capped at 95% to leave room for both gaps.
+  The gap behaves like the rest of the backdrop: modal drawers block it, and
+  outside dismissal still follows `dismiss_on_pointer`.
+- **Dismissal:** Set `dismiss_on_pointer: false` to prevent outside-press
+  dismissal without disabling Escape or swipe. On a non-modal drawer, a mouse
+  press outside the panel can activate the background control before requesting
+  dismissal. The application handles `DrawerEvent::Dismiss(reason)` by updating
+  `open`; the widget never changes application state itself.
+- **Swipe and snap points:** The handle follows mouse and touch drags along
+  the opening axis. An outward drag can dismiss the panel. Top and bottom
+  drawers accept strictly increasing height fractions in `(0, 1]`; handle
+  gestures request `DrawerEvent::SnapTo(index)` on release. Update the active
+  index in app state. Programmatic open/close and snap settlement are not
+  animated. Provide explicit close and resize controls for users who do not
+  use swipe gestures.
+
+Run `cargo run -- drawer` or `cargo run -- drawer_rtl` to try all three modes,
+four edges, and a nested drawer. The main side panels occupy 30% of the host
+width. Use **Floating panel** to compare inset and edge-aligned placement, and
+**Smaller** and **Larger** to change the vertical snap point without a gesture.
+
+**Source compatibility:** Downstream exhaustive matches on `Widget` and
+`render::hit_test::HitResult` must handle the new Drawer variants.
 
 ### DropdownMenu
 

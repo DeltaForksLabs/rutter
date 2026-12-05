@@ -16,6 +16,7 @@ use crate::i18n::LayoutDirection;
 use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
 use crate::render::RichTextResources;
 use crate::render::counter::{CounterSegment, counter_segment_at};
+use crate::widget::drawer::{DrawerPanel, handle_rect};
 use crate::widget::{
     DialogAction, DialogPosition, POPOVER_GAP, POPOVER_VIEWPORT_MARGIN, Widget,
     pop_interactive_virtual_item_path, push_interactive_virtual_item_path,
@@ -83,6 +84,9 @@ pub enum HitResult<Msg> {
         index: usize,
     },
     ModalDismiss(u64),
+    /// Inert drawer panel space or a modal drawer backdrop.
+    DrawerConsume,
+    DrawerHandle(u64),
     VListSelect {
         id: u64,
         index: usize,
@@ -566,6 +570,26 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
                 child_node,
                 mouse,
                 abs_pos,
+                viewport_size,
+                widget_states,
+                path,
+                any_open,
+                resources,
+            );
+            path.pop();
+            hit
+        }
+        Widget::Drawer {
+            open: true, child, ..
+        } => {
+            let panel = DrawerPanel::get(taffy, node_id, abs_pos)?;
+            path.push(0);
+            let hit = hit_test_popover_overlay_impl(
+                child,
+                taffy,
+                panel.content_node,
+                mouse,
+                panel.body_origin(),
                 viewport_size,
                 widget_states,
                 path,
@@ -1060,6 +1084,38 @@ fn hit_test_impl<Msg: Clone>(
                 focus_id: widget.tab_focus_id(path, idx).unwrap(),
                 index: idx,
             })
+        }
+        Widget::Drawer {
+            open: true,
+            options,
+            child,
+            ..
+        } => {
+            let panel = DrawerPanel::get(taffy, node_id, abs_pos)?;
+            if !panel.rect.contains(mouse) {
+                return options.modal.then_some(HitResult::DrawerConsume);
+            }
+            if options.swipe_handle && handle_rect(options.side, panel.rect).contains(mouse) {
+                return Some(HitResult::DrawerHandle(widget.resolved_id(path).unwrap()));
+            }
+            let hit = if panel.body.contains(mouse) {
+                path.push(0);
+                let hit = hit_test_impl(
+                    child,
+                    taffy,
+                    panel.content_node,
+                    mouse,
+                    panel.body_origin(),
+                    widget_states,
+                    path,
+                    resources,
+                );
+                path.pop();
+                hit
+            } else {
+                None
+            };
+            hit.or(Some(HitResult::DrawerConsume))
         }
         Widget::Modal {
             visible,
@@ -1915,6 +1971,9 @@ fn collect_input_ids_impl<Msg>(widget: &Widget<Msg>, ids: &mut Vec<u64>, path: &
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             collect_input_ids_impl(child, ids, path);
@@ -2084,6 +2143,13 @@ fn collect_stateful_ids_impl<Msg>(
         | Widget::VirtualGridWithSelection { .. }
         | Widget::VirtualGridContentWithSelection { .. } => {
             out.push((widget.resolved_id(path).unwrap(), "vgrid"))
+        }
+        Widget::Drawer {
+            open: true, child, ..
+        } => {
+            path.push(0);
+            collect_stateful_ids_impl(child, out, path);
+            path.pop();
         }
         Widget::Modal { child, .. } => {
             out.push((widget.resolved_id(path).unwrap(), "modal"));
@@ -2264,6 +2330,9 @@ fn find_input_props_impl<Msg: Clone, Properties>(
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             let result = find_input_props_impl(child, target_id, path, extract);
@@ -2354,6 +2423,9 @@ fn find_select_callback_impl<Msg: Clone, Callback>(
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             let result = find_select_callback_impl(child, target_id, path, extract);
@@ -2444,6 +2516,9 @@ fn find_slider_callback_impl<Msg: Clone, Callback>(
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             let result = find_slider_callback_impl(child, target_id, path, extract);
@@ -2536,6 +2611,9 @@ fn find_vlist_props_impl<Msg>(
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             let result = find_vlist_props_impl(child, target_id, path);
@@ -2601,6 +2679,9 @@ fn find_toast_dismiss_msg_impl<Msg: Clone>(
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             let result = find_toast_dismiss_msg_impl(child, target_id, path);
@@ -2689,6 +2770,16 @@ fn find_input_geometry_impl<Msg>(
             path.pop();
             result
         }
+        Widget::Drawer {
+            open: true, child, ..
+        } => {
+            let panel = DrawerPanel::get(taffy, node_id, Point::default())?;
+            path.push(0);
+            let result =
+                find_input_geometry_impl(child, taffy, panel.content_node, target_id, path);
+            path.pop();
+            result
+        }
         Widget::Container { child, .. }
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
@@ -2750,7 +2841,15 @@ pub fn find_scroll_focus<Msg>(
     widget_states: &HashMap<u64, WidgetState>,
 ) -> Option<u64> {
     let mut path = Vec::new();
-    find_scroll_focus_impl(widget, taffy, node_id, mouse, abs, widget_states, &mut path)
+    match find_scroll_focus_impl(widget, taffy, node_id, mouse, abs, widget_states, &mut path)? {
+        ScrollFocusHit::Target(id) => Some(id),
+        ScrollFocusHit::Blocked => None,
+    }
+}
+
+enum ScrollFocusHit {
+    Target(u64),
+    Blocked,
 }
 
 fn virtual_list_item_index_at(
@@ -2791,6 +2890,7 @@ fn virtual_grid_item_index_at(
 enum ContextMenuTargetSearchResult {
     Menu(ContextMenuTarget),
     VirtualItem(ContextMenuVirtualItem),
+    Blocked,
 }
 
 pub fn find_context_menu_target<Msg>(
@@ -2824,7 +2924,9 @@ pub(crate) fn find_context_menu_target_with_metadata<Msg>(
         &mut path,
     )? {
         ContextMenuTargetSearchResult::Menu(target) => Some(target),
-        ContextMenuTargetSearchResult::VirtualItem(_) => None,
+        ContextMenuTargetSearchResult::VirtualItem(_) | ContextMenuTargetSearchResult::Blocked => {
+            None
+        }
     }
 }
 
@@ -2833,6 +2935,7 @@ fn context_menu_target_from_child(
     child_result: Option<ContextMenuTargetSearchResult>,
 ) -> ContextMenuTargetSearchResult {
     match child_result {
+        Some(ContextMenuTargetSearchResult::Blocked) => ContextMenuTargetSearchResult::Blocked,
         Some(ContextMenuTargetSearchResult::Menu(target)) => {
             ContextMenuTargetSearchResult::Menu(target)
         }
@@ -2995,6 +3098,34 @@ fn find_context_menu_target_impl<Msg>(
             );
             path.pop();
             hit
+        }
+        Widget::Drawer {
+            open: true,
+            child,
+            options,
+            ..
+        } => {
+            let panel = DrawerPanel::get(taffy, node_id, abs_pos)?;
+            if !panel.rect.contains(mouse) {
+                return options
+                    .modal
+                    .then_some(ContextMenuTargetSearchResult::Blocked);
+            }
+            if !panel.body.contains(mouse) {
+                return Some(ContextMenuTargetSearchResult::Blocked);
+            }
+            path.push(0);
+            let hit = find_context_menu_target_impl(
+                child,
+                taffy,
+                panel.content_node,
+                mouse,
+                panel.body_origin(),
+                widget_states,
+                path,
+            );
+            path.pop();
+            hit.or(Some(ContextMenuTargetSearchResult::Blocked))
         }
         Widget::Modal { visible, child, .. } | Widget::Dialog { visible, child, .. } => {
             if !visible {
@@ -3161,7 +3292,7 @@ fn find_scroll_focus_impl<Msg>(
     abs: Point,
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
-) -> Option<u64> {
+) -> Option<ScrollFocusHit> {
     let layout = taffy.layout(node_id).ok()?;
     let abs_pos = Point::new(abs.x + layout.location.x, abs.y + layout.location.y);
     let rect = SkiaRect::from_xywh(abs_pos.x, abs_pos.y, layout.size.width, layout.size.height);
@@ -3188,7 +3319,7 @@ fn find_scroll_focus_impl<Msg>(
             let result =
                 find_scroll_focus_impl(child, taffy, ids[0], mouse, child_abs, widget_states, path);
             path.pop();
-            result.or(Some(resolved_id))
+            result.or(Some(ScrollFocusHit::Target(resolved_id)))
         }
         Widget::TableOfContents { child, .. } => table_of_contents_scroll_focus(
             widget,
@@ -3200,7 +3331,7 @@ fn find_scroll_focus_impl<Msg>(
             widget_states,
             path,
         ),
-        Widget::Table { .. } => Some(widget.resolved_id(path).unwrap()),
+        Widget::Table { .. } => Some(ScrollFocusHit::Target(widget.resolved_id(path).unwrap())),
         Widget::VirtualList { .. }
         | Widget::VirtualListContent { .. }
         | Widget::VirtualListWithSelection { .. }
@@ -3217,7 +3348,7 @@ fn find_scroll_focus_impl<Msg>(
         | Widget::CarouselView { .. }
         | Widget::InteractiveVirtualGridContent { .. }
         | Widget::InteractiveVirtualGridContentWith { .. } => {
-            Some(widget.resolved_id(path).unwrap())
+            Some(ScrollFocusHit::Target(widget.resolved_id(path).unwrap()))
         }
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             let ids = taffy.children(node_id).ok()?;
@@ -3238,6 +3369,32 @@ fn find_scroll_focus_impl<Msg>(
                 }
             }
             None
+        }
+        Widget::Drawer {
+            open: true,
+            options,
+            child,
+            ..
+        } => {
+            let panel = DrawerPanel::get(taffy, node_id, abs_pos)?;
+            if !panel.rect.contains(mouse) {
+                return options.modal.then_some(ScrollFocusHit::Blocked);
+            }
+            if !panel.body.contains(mouse) {
+                return Some(ScrollFocusHit::Blocked);
+            }
+            path.push(0);
+            let result = find_scroll_focus_impl(
+                child,
+                taffy,
+                panel.content_node,
+                mouse,
+                panel.body_origin(),
+                widget_states,
+                path,
+            );
+            path.pop();
+            result.or(Some(ScrollFocusHit::Blocked))
         }
         Widget::Container { child, .. }
         | Widget::PointerRegion { child, .. }
@@ -3287,7 +3444,7 @@ fn table_of_contents_scroll_focus<Msg>(
     table_abs: Point,
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
-) -> Option<u64> {
+) -> Option<ScrollFocusHit> {
     let table_id = widget.resolved_id(path)?;
     let nodes = layout_nodes(taffy, node_id)?;
     let navigation = taffy.layout(nodes.navigation).ok()?;
@@ -3303,7 +3460,7 @@ fn table_of_contents_scroll_focus<Msg>(
     )
     .contains(mouse)
     {
-        return Some(table_id);
+        return Some(ScrollFocusHit::Target(table_id));
     }
     let viewport = taffy.layout(nodes.viewport).ok()?;
     let viewport_abs = Point::new(
@@ -3336,7 +3493,7 @@ fn table_of_contents_scroll_focus<Msg>(
         path,
     );
     path.pop();
-    result.or(Some(table_id))
+    result.or(Some(ScrollFocusHit::Target(table_id)))
 }
 
 pub fn find_scrollbar_drag_hit<Msg>(
@@ -3726,6 +3883,37 @@ fn find_scrollbar_drag_hit_impl<Msg>(
                 blocked,
             );
             path.pop();
+            hit
+        }
+        Widget::Drawer {
+            open: true,
+            options,
+            child,
+            ..
+        } => {
+            let panel = DrawerPanel::get(taffy, node_id, abs_pos)?;
+            if !panel.rect.contains(mouse) {
+                *blocked |= options.modal;
+                return None;
+            }
+            let hit = if panel.body.contains(mouse) {
+                path.push(0);
+                let hit = find_scrollbar_drag_hit_impl(
+                    child,
+                    taffy,
+                    panel.content_node,
+                    mouse,
+                    panel.body_origin(),
+                    widget_states,
+                    path,
+                    blocked,
+                );
+                path.pop();
+                hit
+            } else {
+                None
+            };
+            *blocked = true;
             hit
         }
         Widget::Modal { child, visible, .. } | Widget::Dialog { child, visible, .. } => {

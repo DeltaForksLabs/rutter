@@ -323,6 +323,40 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             Widget::Modal { child, visible, .. } => {
                 self.collect_modal(widget, child, *visible, node, frame, path)
             }
+            Widget::Drawer {
+                child,
+                open,
+                label,
+                options,
+                ..
+            } => {
+                if let Some(panel) = node.filter(|_| *open).and_then(|node| {
+                    crate::widget::drawer::DrawerPanel::get(self.taffy, node, frame.origin)
+                }) && !panel.rect.is_empty()
+                {
+                    self.clip_grid_headers(access_rect(panel.body));
+                    path.push(0);
+                    let children =
+                        self.collect(child, Some(panel.content_node), panel.body_origin(), path);
+                    path.pop();
+                    let mut access_node =
+                        self.widget_node(widget, Role::Dialog, access_rect(panel.rect), path);
+                    access_node.set_label(*label);
+                    access_node.set_clips_children();
+                    if options.modal {
+                        access_node.set_modal();
+                    }
+                    if options.traps_focus() {
+                        access_node.add_action(Action::Focus);
+                    }
+                    access_node.set_children(children);
+                    let id = access_node_id(widget.resolved_id(path).unwrap());
+                    self.nodes.push((id, access_node));
+                    vec![id]
+                } else {
+                    Vec::new()
+                }
+            }
             Widget::Dialog { child, visible, .. } => {
                 self.collect_dialog(widget, child, *visible, node, frame, path)
             }

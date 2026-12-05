@@ -30,6 +30,9 @@ pub(crate) fn collect_custom_widget_ids<Message>(widget: &Widget<'_, Message>, i
         | Widget::ContextMenu { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => collect_custom_widget_ids(child, ids),
         Widget::Popover {
             anchor, content, ..
@@ -65,6 +68,9 @@ pub(crate) fn collect_custom_widget_ids_at_path<Message>(
         | Widget::ContextMenu { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => {
             path.push(0);
             collect_custom_widget_ids_at_path(child, ids, path);
@@ -124,6 +130,9 @@ fn find_custom_widget_at_path<'tree, 'widget, Message>(
         | Widget::ContextMenu { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
+        | Widget::Drawer {
+            open: true, child, ..
+        }
         | Widget::Dialog { child, .. } => find_custom_single_child(child, target_id, path),
         Widget::Popover {
             anchor,
