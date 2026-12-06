@@ -50,6 +50,7 @@ fn paint_control_edge(case: &EdgeCase<'_>, clipped: bool) -> Surface {
     }
     let mut fonts = HashMap::new();
     let input = LabeledControlRenderInput {
+        direction: LayoutDirection::Ltr,
         canvas,
         label: case.label,
         is_focused: case.focused,
@@ -68,6 +69,7 @@ fn paint_control_edge(case: &EdgeCase<'_>, clipped: bool) -> Surface {
             input.size,
             input.mouse,
             case.theme,
+            LayoutDirection::Ltr,
         ),
         Control::Select => {
             let select = SelectTriggerRenderInput {

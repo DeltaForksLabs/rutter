@@ -85,15 +85,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             Key::Named(NamedKey::Home) if path.is_none() => 0,
             Key::Named(NamedKey::End) if path.is_none() => bar.triggers.len() - 1,
             Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
-                let forward = matches!(
-                    (key, A::locale().direction()),
-                    (
-                        Key::Named(NamedKey::ArrowRight),
-                        crate::i18n::LayoutDirection::Ltr
-                    ) | (
-                        Key::Named(NamedKey::ArrowLeft),
-                        crate::i18n::LayoutDirection::Rtl
-                    )
+                let forward = super::dropdown_keyboard::dropdown_inline_forward(
+                    key,
+                    self.engine.control_direction(owner),
                 );
                 if forward {
                     (index + 1) % bar.triggers.len()

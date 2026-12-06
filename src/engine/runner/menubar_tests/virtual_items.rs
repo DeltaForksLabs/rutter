@@ -13,23 +13,31 @@ static MOVED: LazyLock<[VirtualItemKey; 3]> =
     LazyLock::new(|| [22, 11, 33].map(|key| VirtualItemKey::new(key).unwrap()));
 
 fn bar<'a, const FRESH: bool>(index: usize) -> Option<Widget<'a, u64>> {
-    Some(Widget::menubar(
-        MenubarModel::new(vec![
-            MenubarMenu::new(
-                1,
-                "File",
-                vec![Entry::checkbox(
-                    "Open cell",
-                    true,
-                    1000 + index as u64 * 100 + u64::from(FRESH),
-                )],
-            ),
-            MenubarMenu::new(2, "View", vec![Entry::item("Inspect", 2000)]),
-        ])
-        .unwrap(),
-        Default::default(),
-        style(260.0, 32.0),
-    ))
+    let reordered_rtl_index = if FRESH { 1 } else { 0 }; // key 11
+    Some(
+        Widget::menubar(
+            MenubarModel::new(vec![
+                MenubarMenu::new(
+                    1,
+                    "File",
+                    vec![Entry::checkbox(
+                        "Open cell",
+                        true,
+                        1000 + index as u64 * 100 + u64::from(FRESH),
+                    )],
+                ),
+                MenubarMenu::new(2, "View", vec![Entry::item("Inspect", 2000)]),
+            ])
+            .unwrap(),
+            Default::default(),
+            style(260.0, 32.0),
+        )
+        .with_direction(if index == reordered_rtl_index {
+            LayoutDirection::Rtl
+        } else {
+            LayoutDirection::Ltr
+        }),
+    )
 }
 fn outer<'a, const FAMILY: u8, const FRESH: bool>(index: usize) -> Option<Widget<'a, u64>> {
     assert!(
@@ -153,7 +161,7 @@ fn menubar_nested_keyed_list_grid_carousel_preserve_scoped_owner_roving_and_late
         key(&mut r, NamedKey::Enter);
         assert_eq!(r.engine.app_state.messages, [1101]);
         assert_eq!(r.engine.focused_widget_id, Some(trigger));
-        key(&mut r, NamedKey::ArrowRight);
+        key(&mut r, NamedKey::ArrowLeft);
         assert_eq!(r.engine.focused_widget_id, Some(menu_id(owner, 2)));
         assert!(
             r.engine
@@ -205,11 +213,12 @@ fn menubar_virtual_portals_track_live_scroll_a11y_hit_bounds_without_font_materi
             &menu.entries,
             &menu.state,
             skia_safe::Rect::from_xywh(0.0, 0.0, 800.0, 360.0),
-            LayoutDirection::Ltr,
+            LayoutDirection::Rtl,
         );
         let row = row_rect(&surfaces[0], &menu.entries, 0).unwrap();
+        assert_eq!(surfaces[0].rect.right, menu.anchor.right);
         assert!(
-            matches!(hit_test_dropdown_menu_overlay(&initial, row.center(), (800.0, 360.0), LayoutDirection::Ltr), Some(DropdownMenuOverlayHit::Entry { id, .. }) if id == trigger)
+            matches!(hit_test_dropdown_menu_overlay(&initial, row.center(), (800.0, 360.0)), Some(DropdownMenuOverlayHit::Entry { id, .. }) if id == trigger)
         );
         drop(initial);
         r.engine
@@ -258,7 +267,10 @@ fn menubar_virtual_portals_track_live_scroll_a11y_hit_bounds_without_font_materi
             .find(|(id, _)| id.0 == crate::widget::resolve_dropdown_item_id(trigger, &[0]))
             .unwrap();
         assert_eq!(item.1.role(), accesskit::Role::MenuItemCheckBox);
-        assert!(item.1.bounds().unwrap().y0 >= 0.0);
+        let bounds = item.1.bounds().unwrap();
+        assert!(bounds.y0 >= 0.0);
+        assert_eq!(bounds.x0, f64::from(row.left));
+        assert_eq!(bounds.x1, f64::from(row.right));
         drop(fonts);
         r.engine
             .widget_states

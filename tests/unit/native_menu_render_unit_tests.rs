@@ -1,4 +1,5 @@
 use super::*;
+use crate::widget::ContextMenuEntry;
 use crate::widgets::dropdown_menu::{
     DropdownMenuEntry, DropdownMenuState, DropdownMenuSurface, build_native_menu_surfaces,
 };
@@ -107,14 +108,13 @@ impl<'a> NativeMenuRaster<'a> {
     fn menu_surfaces(&self) -> Vec<DropdownMenuSurface> {
         if self.states[&MENU_ID].as_context_menu().is_some() {
             let font = get_cached_font(&mut HashMap::new(), "sans-serif", Theme::dark().font_body);
-            let mut menus = Vec::new();
-            collect_open_context_menus(&self.widget, &self.states, &mut Vec::new(), &mut menus);
+            let menus = collect_open_context_menus(&self.widget, &self.states, self.direction);
             let menu = &menus[0];
             return build_native_menu_surfaces(
                 menu.anchor,
                 menu.entries,
                 &menu.state,
-                self.direction,
+                menu.direction,
                 &|entries| crate::widget::estimate_context_menu_width(entries, &font),
             );
         }
@@ -128,7 +128,7 @@ impl<'a> NativeMenuRaster<'a> {
         let menu = &overlays[0];
         build_native_menu_surfaces(
             Point::new(
-                if self.direction == LayoutDirection::Ltr {
+                if menu.direction == LayoutDirection::Ltr {
                     menu.anchor.left
                 } else {
                     menu.anchor.right
@@ -137,7 +137,7 @@ impl<'a> NativeMenuRaster<'a> {
             ),
             &menu.entries,
             &menu.state,
-            self.direction,
+            menu.direction,
             &crate::widgets::dropdown_menu::estimate_level_width,
         )
     }

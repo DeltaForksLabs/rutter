@@ -168,18 +168,15 @@ fn context_menu_captures_hover<Msg>(input: &OverlayHoverInput<'_, '_, Msg>) -> b
     let Some(context_font) = input.context_font else {
         return false;
     };
-    let mut menus = Vec::new();
-    let mut path = Vec::new();
-    super::collect_open_context_menus(input.widget, input.widget_states, &mut path, &mut menus);
+    let menus = super::context_menu_overlay::collect_open_context_menus(
+        input.widget,
+        input.widget_states,
+        input.direction,
+    );
     menus.into_iter().any(|menu| {
-        super::context_menu_overlay::context_surfaces(
-            &menu,
-            input.viewport,
-            input.direction,
-            context_font,
-        )
-        .iter()
-        .any(|surface| surface.rect.contains(input.mouse))
+        super::context_menu_overlay::context_surfaces(&menu, input.viewport, context_font)
+            .iter()
+            .any(|surface| surface.rect.contains(input.mouse))
     })
 }
 
@@ -196,7 +193,7 @@ fn dropdown_captures_hover<Msg>(
         resources,
     );
     matches!(
-        hit_test_dropdown_menu_overlay(&overlays, input.mouse, input.viewport, input.direction),
+        hit_test_dropdown_menu_overlay(&overlays, input.mouse, input.viewport),
         Some(DropdownMenuOverlayHit::Entry { .. } | DropdownMenuOverlayHit::Surface { .. })
     )
 }
@@ -256,6 +253,7 @@ struct PopoverHoverVisitor<'tree> {
 
 impl<'tree> PopoverHoverVisitor<'tree> {
     fn captures_pointer_in_tree<Msg>(&mut self, widget: &Widget<Msg>, node: NodeId) -> bool {
+        let widget = widget.without_direction_provider();
         if let Widget::Popover {
             anchor, content, ..
         } = widget

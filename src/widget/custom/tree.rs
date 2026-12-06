@@ -15,7 +15,8 @@ pub(crate) fn custom_accessibility_is_valid<Message>(widget: &dyn CustomWidgetV1
 }
 
 pub(crate) fn collect_custom_widget_ids<Message>(widget: &Widget<'_, Message>, ids: &mut Vec<u64>) {
-    match widget {
+    match widget.without_direction_provider() {
+        Widget::Disabled { child } => collect_custom_widget_ids(child, ids),
         Widget::Custom { id, .. } => ids.push(id.get()),
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             collect_custom_child_ids(children, ids);
@@ -49,7 +50,8 @@ pub(crate) fn collect_custom_widget_ids_at_path<Message>(
     ids: &mut Vec<u64>,
     path: &mut Vec<usize>,
 ) {
-    match widget {
+    match widget.without_direction_provider() {
+        Widget::Disabled { child } => collect_custom_widget_ids_at_path(child, ids, path),
         Widget::Custom { .. } => ids.push(widget.resolved_id(path).unwrap()),
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             for (index, child) in children.iter().enumerate() {
@@ -113,7 +115,7 @@ fn find_custom_widget_at_path<'tree, 'widget, Message>(
     target_id: u64,
     path: &mut Vec<usize>,
 ) -> Option<&'tree (dyn CustomWidgetV1<Message> + 'widget)> {
-    match widget {
+    match widget.without_direction_provider() {
         Widget::Custom { widget: custom, .. } if widget.resolved_id(path) == Some(target_id) => {
             Some(custom.as_ref())
         }

@@ -1,5 +1,7 @@
 use super::*;
 use crate::engine::widget_state::ContextMenuState;
+use crate::render::context_menu_overlay::ContextMenuOverlay;
+use crate::widget::ContextMenuEntry;
 use crate::widgets::dropdown_menu::{DropdownMenuSurface, entries_at_level, row_rect};
 use skia_safe::{Color, Surface, surfaces};
 use taffy::prelude::Style;
@@ -45,20 +47,15 @@ impl<'a> ContextRaster<'a> {
         }
     }
 
-    fn overlay(&self) -> ContextMenuOverlay<'_, NonClone> {
-        let mut menus = Vec::new();
-        collect_open_context_menus(&self.widget, &self.states, &mut Vec::new(), &mut menus);
-        menus.pop().unwrap()
+    fn overlay(&self, direction: LayoutDirection) -> ContextMenuOverlay<'_, NonClone> {
+        collect_open_context_menus(&self.widget, &self.states, direction)
+            .pop()
+            .unwrap()
     }
 
     fn panels(&mut self, view: &RasterView) -> Vec<DropdownMenuSurface> {
         let font = get_cached_font(&mut self.fonts, "sans-serif", view.theme.font_body);
-        context_menu_overlay::context_surfaces(
-            &self.overlay(),
-            view.viewport,
-            view.direction,
-            &font,
-        )
+        context_menu_overlay::context_surfaces(&self.overlay(view.direction), view.viewport, &font)
     }
 
     fn paint(
@@ -570,14 +567,13 @@ fn context_menu_rejected_svg_sources_and_raster_sizes_leave_usable_rows() {
     let mut cache = ImageRenderCache::default();
     dropdown_menu_overlay::draw_context_menu(
         output.canvas(),
-        &fixture.overlay(),
+        &fixture.overlay(LayoutDirection::Ltr),
         (600.0, 200.0),
         Point::new(-1.0, -1.0),
         &get_cached_font(&mut HashMap::new(), "sans-serif", Theme::dark().font_body),
         &mut cache,
         &Theme::dark(),
         512.0,
-        LayoutDirection::Ltr,
     );
     assert!(
         cache
@@ -605,11 +601,12 @@ fn context_menu_parent_and_native_paint_use_the_retained_fractional_font() {
             theme.font_body = 17.25;
             let view = RasterView {
                 viewport: (1400.0, 300.0),
-                direction,
+                direction: LayoutDirection::Ltr,
                 theme,
                 scale: 1.0,
             };
             let mut fixture = ContextRaster::new(&entries);
+            fixture.widget = fixture.widget.with_direction(direction);
             fixture
                 .states
                 .get_mut(&42)
@@ -629,14 +626,13 @@ fn context_menu_parent_and_native_paint_use_the_retained_fractional_font() {
             let mut expected = surface(&view);
             dropdown_menu_overlay::draw_context_menu(
                 expected.canvas(),
-                &fixture.overlay(),
+                &fixture.overlay(view.direction),
                 view.viewport,
                 Point::new(-1.0, -1.0),
                 &retained,
                 &mut ImageRenderCache::default(),
                 &view.theme,
                 view.scale,
-                direction,
             );
             for native in [false, true] {
                 let mut output = surface(&view);

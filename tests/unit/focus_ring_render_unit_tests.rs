@@ -1,4 +1,4 @@
-use super::{SkiaRect, TabbarRenderInput, Theme, draw_focus_outline, draw_tabbar};
+use super::{LayoutDirection, SkiaRect, TabbarRenderInput, Theme, draw_focus_outline, draw_tabbar};
 use skia_safe::surfaces;
 use std::collections::HashMap;
 
@@ -34,7 +34,11 @@ fn focus_ring_is_compact_and_visible_in_both_themes_at_supported_scales() {
 #[test]
 fn selected_tab_uses_only_its_underline_even_when_focused() {
     for theme in [Theme::light(), Theme::dark()] {
-        for width in [320.0_f32, 800.0] {
+        for (width, direction) in [
+            (320.0_f32, LayoutDirection::Ltr),
+            (800.0, LayoutDirection::Ltr),
+            (320.0, LayoutDirection::Rtl),
+        ] {
             for scale in [1.0_f32, 1.5, 2.0] {
                 for active in [0, 1] {
                     let render = |focused_tab| {
@@ -49,7 +53,7 @@ fn selected_tab_uses_only_its_underline_even_when_focused() {
                             canvas,
                             tabs: &["Overview", "Details"],
                             active,
-                            anim_x: active as f32 * width / 2.0,
+                            direction,
                             focused_tab,
                             size: (width, 48.0),
                             mouse: (-10.0, -10.0).into(),
@@ -64,6 +68,10 @@ fn selected_tab_uses_only_its_underline_even_when_focused() {
                     let expected = unfocused.peek_pixels().unwrap();
                     let actual = selected.peek_pixels().unwrap();
                     let other_pixels = other.peek_pixels().unwrap();
+                    let physical_index = match direction {
+                        LayoutDirection::Ltr => active,
+                        LayoutDirection::Rtl => 1 - active,
+                    };
                     let mut other_focus_visible = false;
                     for y in 0..actual.height() {
                         for x in 0..actual.width() {
@@ -72,15 +80,18 @@ fn selected_tab_uses_only_its_underline_even_when_focused() {
                                 expected.get_color((x, y)),
                                 "selected-tab outline at ({x}, {y}), width={width}, scale={scale}"
                             );
-                            other_focus_visible |=
-                                other_pixels.get_color((x, y)) != expected.get_color((x, y));
+                            if other_pixels.get_color((x, y)) != expected.get_color((x, y)) {
+                                let focus_index = (x >= actual.width() / 2) as usize;
+                                assert_eq!(focus_index, 1 - physical_index);
+                                other_focus_visible = true;
+                            }
                         }
                     }
                     assert!(
                         other_focus_visible,
                         "unselected keyboard focus must remain visible"
                     );
-                    let underline_x = (active as f32 + 0.5) * width / 2.0;
+                    let underline_x = (physical_index as f32 + 0.5) * width / 2.0;
                     assert_eq!(
                         actual.get_color(((underline_x * scale) as i32, (47.0 * scale) as i32)),
                         theme.primary,

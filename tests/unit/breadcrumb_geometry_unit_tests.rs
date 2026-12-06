@@ -373,13 +373,13 @@ fn breadcrumb_open_overflow_hit_testing_matches_rows_and_dismisses_outside() {
         );
         let row = row_rect(&surfaces[0], &overlay.entries, 0).unwrap();
         assert!(
-            matches!(hit_test_dropdown_menu_overlay(&overlays, row.center(), viewport, direction), Some(DropdownMenuOverlayHit::Entry { id, path, .. }) if id == trigger && path == [0])
+            matches!(hit_test_dropdown_menu_overlay(&overlays, row.center(), viewport), Some(DropdownMenuOverlayHit::Entry { id, path, .. }) if id == trigger && path == [0])
         );
         assert!(
-            matches!(hit_test_dropdown_menu_overlay(&overlays, overlay.visible_anchor.center(), viewport, direction), Some(DropdownMenuOverlayHit::Trigger { id }) if id == trigger)
+            matches!(hit_test_dropdown_menu_overlay(&overlays, overlay.visible_anchor.center(), viewport), Some(DropdownMenuOverlayHit::Trigger { id }) if id == trigger)
         );
         assert!(
-            matches!(hit_test_dropdown_menu_overlay(&overlays, Point::new(-1.0, -1.0), viewport, direction), Some(DropdownMenuOverlayHit::Dismiss { id }) if id == trigger)
+            matches!(hit_test_dropdown_menu_overlay(&overlays, Point::new(-1.0, -1.0), viewport), Some(DropdownMenuOverlayHit::Dismiss { id }) if id == trigger)
         );
     }
 }

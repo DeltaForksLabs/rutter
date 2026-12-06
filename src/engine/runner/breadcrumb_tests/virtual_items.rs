@@ -334,7 +334,7 @@ fn breadcrumb_nested_portals_follow_live_offsets_clips_and_accessibility_without
         );
         let row = row_rect(&surfaces[0], &menu.entries, 0).unwrap();
         assert!(
-            matches!(hit_test_dropdown_menu_overlay(&initial, row.center(), (800.0, 360.0), LayoutDirection::Ltr), Some(DropdownMenuOverlayHit::Entry { id, .. }) if id == trigger)
+            matches!(hit_test_dropdown_menu_overlay(&initial, row.center(), (800.0, 360.0)), Some(DropdownMenuOverlayHit::Entry { id, .. }) if id == trigger)
         );
         drop(initial);
         r.engine

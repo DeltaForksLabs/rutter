@@ -1,5 +1,41 @@
 # Development Log
 
+## [2026-12-05T23:06:13-03:00] - Prepare the Direction and Disabled-State Commit - 0.54.0
+
+**Context:** Record the subtree direction API, disabled-interaction fixes, and seven updated widget demos in the 0.54.0 commit.
+
+**Challenge:** Keep the package version and documentation synchronized without changing dependencies or including the local `.gitignore` edit.
+
+**Decision:** Advance from 0.53.0 to 0.54.0 under the project's pre-1.0 convention, reserving 1.0.0 for the stable release. Mark the new `Widget::DirectionProvider` arm as a source compatibility change. Do not tag, push, or publish.
+
+**Files Changed:** `Cargo.toml`, the root package entry in `Cargo.lock`, `README.md`, and this log, together with the item 69 implementation and examples documented below.
+
+**Validation:** All-features Cargo metadata resolved Rutter 0.54.0 in locked/offline mode with the Linux target filter. The lockfile changed only the root package version. Package formatting, locked/offline all-targets and all-features Clippy with `-D warnings`, and Git whitespace checks passed. Tests were not rerun for this commit at the user's request; this is a one-time exception.
+
+## [2026-12-05T22:50:26-03:00] - Demonstrate Disabled Widget States (69) - Unreleased
+
+**Context:** Make the disabled state interactive in the Popover, ScrollView, Table of Contents, Table, Carousel, VirtualList and VirtualGrid demos.
+
+**Challenge:** The restoring control must remain reachable outside each disabled subtree, even in the short scrollable demo pages. The two carousels and two grids must remain independent.
+
+**Decision:** Use a shared checkbox layout with room for the focus ring and apply `Widget::enabled` to the target only. All demos start enabled and retain their selections across toggles. The Popover clears its open flag on disable so it does not reopen on enable. The sectioned grid also exposes a separate first-folder toggle without removing that item or changing its key.
+
+**Files Changed:** Seven demo modules and the shared layout in `examples/widgets/`, the actual-grid runner regressions, and `README.md`.
+
+**Validation:** Ran the all-features demo binary test suite (155 passed), targeted `actual_vgrid` library tests (5 passed, 1 opt-in profile ignored), all-targets/all-features Clippy with `-D warnings`, the demo binary build, formatter check and `git diff --check`. Verified pointer disable, blocked activation and re-enable in the final Popover (320×450) and VirtualGrid (800×600) demos in dark theme on Linux Xephyr/X11 with OpenGL. No new dependencies, version bump or data migration.
+
+## [2026-12-05T15:12:03-03:00] - Subtree Direction and Disabled Interactions (69) - Unreleased
+
+**Context:** Support mixed LTR/RTL interfaces without replacing the window locale, and stop retained interactions when a subtree becomes disabled.
+
+**Challenge:** Layout, painting, keyboard and pointer routing, keyed virtual items, and portaled menus must agree about direction without changing widget paths or IDs. A clipped open popover must be able to reappear on scroll, but a disabled popover must stop intercepting input. Disabling a live scroll viewport must stop its gesture or animation without resetting its offset.
+
+**Decision:** Resolve `Widget::DirectionProvider` into the existing Taffy nodes, letting the nearest provider win. Use the resolved direction for inline geometry, text, and horizontal navigation. Carry the owner direction with collected dropdown anchors and resolve context-menu direction structurally. Preserve physical Drawer edges, vertical key semantics, and numeric AccessKit actions. Reconcile retained scroll interactions and popover input eligibility on publication without discarding disabled widgets' labels or values. The public `Widget` variant requires a new arm in exhaustive matches; no migrations or dependencies changed.
+
+**Files Changed:** Widget wrappers, Taffy layout, render and hit geometry, AccessKit nodes, engine publication and input routing, menu portals and native placement, virtual widget visitors, regressions, and `README.md`.
+
+**Validation:** Ran targeted provider/disabled and Select accessibility regressions, then `cargo +stable test -p rutter --all-targets --all-features --locked --offline -- --test-threads=1` (1,694 passed, 44 ignored) and the all-features doctests (335 passed). All-features build, all-targets/all-features Clippy with `-D warnings`, package formatting and `git diff --check` passed. Raster tests cover mixed directions at 1×, 1.5× and 2×. Opened the RTL Menubar demo's File popup on Linux in Xephyr/X11 with OpenGL at 320×450 and 800×600 and inspected the captures. This was a dark-theme X11 smoke check, not Wayland, physical touch, a real screen reader, or a cross-platform visual review.
+
 ## [2026-12-05T03:03:22-03:00] - Prepare the Drawer Commit - 0.53.0
 
 **Context:** Bump Rutter and commit the completed Drawer feature, including the floating presentation and 30% demo side panels.

@@ -329,6 +329,7 @@ fn checkbox_and_radio_long_labels_do_not_paint_into_the_next_control() {
             surface.canvas().clear(SkiaColor::TRANSPARENT);
             let mut fonts = HashMap::new();
             let input = LabeledControlRenderInput {
+                direction: LayoutDirection::Ltr,
                 canvas: surface.canvas(),
                 label: "A very long label that would overlap the next control",
                 is_focused: false,

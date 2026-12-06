@@ -92,6 +92,7 @@ pub(super) fn reconcile<Msg>(
         viewport,
         focus,
         reveal,
+        disabled: false,
         path: Vec::new(),
         changed_scrolls: Vec::new(),
     };
@@ -135,6 +136,7 @@ struct GeometryPass<'a> {
     viewport: (f32, f32),
     focus: Option<u64>,
     reveal: bool,
+    disabled: bool,
     path: Vec<usize>,
     changed_scrolls: Vec<u64>,
 }
@@ -148,6 +150,7 @@ impl GeometryPass<'_> {
         clip: Rect,
         visible: bool,
     ) -> Option<Rect> {
+        let widget = widget.without_direction_provider();
         let layout = *self.taffy.layout(node).ok()?;
         let absolute = Point::new(parent.x + layout.location.x, parent.y + layout.location.y);
         let frame = Rect::from_xywh(
@@ -159,7 +162,9 @@ impl GeometryPass<'_> {
         let mut target = self.capture_focus(widget, frame, clip, visible);
         match widget {
             Widget::Disabled { child } => {
+                let disabled = std::mem::replace(&mut self.disabled, true);
                 self.visit(child, node, parent, clip, false);
+                self.disabled = disabled;
             }
             Widget::Column { children, .. } | Widget::Row { children, .. } => {
                 let nodes = self.taffy.children(node).ok()?;
@@ -231,7 +236,7 @@ impl GeometryPass<'_> {
                     .states
                     .get_mut(&id)
                     .and_then(WidgetState::as_popover_mut)?;
-                let open = state.is_open || was_hidden;
+                let open = !self.disabled && (state.is_open || was_hidden);
                 state.set_anchor_rect(
                     anchor_frame.left,
                     anchor_frame.top,
@@ -543,7 +548,10 @@ impl GeometryPass<'_> {
         let item = items.build_item(index)?;
         // Decorative leaves have no focus, live anchor, slider or pointer-region
         // geometry. Their text measurement belongs to layout/paint, not this pass.
-        if matches!(item, Widget::Text { .. } | Widget::RichText { .. }) {
+        if matches!(
+            item.without_direction_provider(),
+            Widget::Text { .. } | Widget::RichText { .. }
+        ) {
             return None;
         }
         // Virtual children have no nodes in the retained tree. Rebuild the same
@@ -571,6 +579,7 @@ impl GeometryPass<'_> {
             viewport: self.viewport,
             focus: self.focus,
             reveal: self.reveal,
+            disabled: self.disabled,
             path: self.path.clone(),
             changed_scrolls: Vec::new(),
         };

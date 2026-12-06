@@ -50,6 +50,7 @@ struct Model {
     enabled: bool,
     visible: bool,
     fractional: bool,
+    rtl_amount: bool,
     messages: Vec<Message>,
 }
 
@@ -83,6 +84,7 @@ impl AppLogic for CapturedApp {
             enabled: true,
             visible: true,
             fractional: true,
+            rtl_amount: false,
             messages: Vec::new(),
         }
     }
@@ -132,7 +134,12 @@ impl AppLogic for CapturedApp {
                     "",
                 )
             };
-            children.push(counter.with_id(2).enabled(state.enabled));
+            let counter = counter.with_id(2).enabled(state.enabled);
+            children.push(if state.rtl_amount {
+                counter.with_direction(LayoutDirection::Rtl)
+            } else {
+                counter
+            });
         }
         for (index, instance) in ["first-select", "second-select"].into_iter().enumerate() {
             let select_context = context(instance, state.draft_epoch);
@@ -218,6 +225,35 @@ fn accessibility(runner: &mut RutterRunner<CapturedApp>, id: u64, action: Action
             data: None,
         });
     runner.process_accessibility_actions();
+}
+
+#[test]
+fn rtl_counter_keeps_pointer_and_value_adjustments_in_sync() {
+    let mut runner = runner();
+    runner.engine.app_state.rtl_amount = true;
+    refresh(&mut runner);
+
+    pointer(&mut runner, Point::new(10.0, 96.0));
+    assert_eq!(runner.engine.app_state.amount, 0.75);
+    pointer(&mut runner, Point::new(150.0, 96.0));
+    assert_eq!(runner.engine.app_state.amount, 0.5);
+
+    for (key, expected) in [
+        (Key::Named(NamedKey::ArrowLeft), 0.75),
+        (Key::Named(NamedKey::ArrowUp), 1.0),
+        (Key::Named(NamedKey::ArrowRight), 0.75),
+        (Key::Named(NamedKey::ArrowDown), 0.5),
+        (Key::Character("+".into()), 0.75),
+        (Key::Character("-".into()), 0.5),
+    ] {
+        refresh(&mut runner);
+        assert!(runner.handle_focused_widget_key(&key, false));
+        assert_eq!(runner.engine.app_state.amount, expected, "{key:?}");
+    }
+    accessibility(&mut runner, 2, Action::Increment);
+    assert_eq!(runner.engine.app_state.amount, 0.75);
+    accessibility(&mut runner, 2, Action::Decrement);
+    assert_eq!(runner.engine.app_state.amount, 0.5);
 }
 
 #[test]

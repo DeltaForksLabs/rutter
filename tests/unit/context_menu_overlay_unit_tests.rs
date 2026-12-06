@@ -36,14 +36,12 @@ fn context_menu_geometry_cpu_profile() {
         entries: &entries,
         anchor: Point::new(20.0, 20.0),
         state,
+        direction: LayoutDirection::Ltr,
     }];
     let viewport = (1600.0, 600.0);
     let mut fonts = HashMap::new();
     let font = crate::render::get_cached_font(&mut fonts, "sans-serif", 16.0);
-    assert_eq!(
-        context_surfaces(&menus[0], viewport, LayoutDirection::Ltr, &font).len(),
-        3
-    );
+    assert_eq!(context_surfaces(&menus[0], viewport, &font).len(), 3);
     let mut samples = Vec::with_capacity(32);
     for _ in 0..32 {
         let start = Instant::now();
@@ -51,7 +49,6 @@ fn context_menu_geometry_cpu_profile() {
             black_box(&menus),
             black_box(Point::new(50.0, 40.0)),
             viewport,
-            LayoutDirection::Ltr,
             black_box(&font),
         );
         assert!(black_box(targets).0.is_some());
@@ -91,46 +88,60 @@ fn entries() -> Vec<ContextMenuEntry<'static, u8>> {
 #[test]
 fn context_menu_nested_hit_testing_matches_rendered_panels_and_outside_dismissal() {
     let entries = entries();
-    let widget = Widget::context_menu(
-        Widget::Spacer {
-            style: Style::default(),
-        },
-        &entries,
-        Style::default(),
-    )
-    .with_id(42);
     let mut state = ContextMenuState::default();
-    state.open_at(100.0, 60.0);
+    state.open_at(600.0, 60.0);
     state.navigation.expand_submenu(vec![2, 1], Some(0));
     for direction in [LayoutDirection::Ltr, LayoutDirection::Rtl] {
-        let menu = ContextMenuOverlay {
-            id: 42,
-            entries: &entries,
-            anchor: Point::new(100.0, 60.0),
-            state: state.navigation.clone(),
-        };
-        let viewport = (800.0, 500.0);
+        let widget = Widget::Column {
+            children: vec![
+                Widget::context_menu(
+                    Widget::Spacer {
+                        style: Style::default(),
+                    },
+                    &entries,
+                    Style::default(),
+                )
+                .with_id(42)
+                .with_direction(direction),
+            ],
+            style: Style::default(),
+        }
+        .with_direction(LayoutDirection::Rtl);
+        let viewport = (1200.0, 500.0);
         let font = font(14.0);
-        let panels = context_surfaces(&menu, viewport, direction, &font);
-        assert_eq!(panels.len(), 3);
         let states = HashMap::from([(42, WidgetState::ContextMenu(state.clone()))]);
+        let menus = collect_open_context_menus(&widget, &states, LayoutDirection::Ltr);
+        let panels = context_surfaces(&menus[0], viewport, &font);
+        assert_eq!(panels.len(), 3);
+        if direction == LayoutDirection::Ltr {
+            assert_eq!(panels[0].rect.left, 600.0);
+            assert!(panels[2].rect.center_x() > panels[1].rect.center_x());
+        } else {
+            assert_eq!(panels[0].rect.right, 600.0);
+            assert!(panels[2].rect.center_x() < panels[1].rect.center_x());
+        }
         let point = row_rect(&panels[2], entries_at_level(&entries, &[2, 1]).unwrap(), 0)
             .unwrap()
             .center();
         assert!(matches!(
             hit_test_context_menu_overlay_with_direction(
-                &widget, point, viewport, &states, &font, direction
+                &widget,
+                point,
+                viewport,
+                &states,
+                &font,
+                LayoutDirection::Ltr
             ),
             Some(ContextMenuOverlayHit::Item { id: 42, msg: 42 })
         ));
         let parent = row_rect(&panels[0], &entries, 2).unwrap().center();
         assert!(matches!(
             hit_test_context_menu_overlay_with_direction(
-                &widget, parent, viewport, &states, &font, direction
+                &widget, parent, viewport, &states, &font, LayoutDirection::Ltr
             ),
             Some(ContextMenuOverlayHit::Submenu { id: 42, path }) if path == [2]
         ));
-        let (hover, scroll) = context_cursor_targets(&[menu], point, viewport, direction, &font);
+        let (hover, scroll) = context_cursor_targets(&menus, point, viewport, &font);
         assert!(
             matches!(hover, Some(DropdownMenuOverlayHit::Entry { path, kind: DropdownMenuEntryKind::Item, disabled: false, .. }) if path == [2, 1, 0])
         );
@@ -138,11 +149,11 @@ fn context_menu_nested_hit_testing_matches_rendered_panels_and_outside_dismissal
         assert!(matches!(
             hit_test_context_menu_overlay_with_direction(
                 &widget,
-                Point::new(799.0, 499.0),
+                Point::new(1199.0, 499.0),
                 viewport,
                 &states,
                 &font,
-                direction
+                LayoutDirection::Ltr
             ),
             Some(ContextMenuOverlayHit::Dismiss)
         ));
@@ -168,9 +179,10 @@ fn context_menu_disabled_and_separator_rows_consume_without_actions() {
         entries: &entries,
         anchor: Point::new(20.0, 20.0),
         state: state.navigation.clone(),
+        direction: LayoutDirection::Ltr,
     };
     let font = font(14.0);
-    let panels = context_surfaces(&menu, (800.0, 500.0), LayoutDirection::Ltr, &font);
+    let panels = context_surfaces(&menu, (800.0, 500.0), &font);
     let states = HashMap::from([(42, WidgetState::ContextMenu(state))]);
     for (panel, level, index) in [
         (&panels[0], &entries[..], 1),
@@ -197,28 +209,32 @@ fn context_menu_pointer_anchor_has_no_trigger_gap_and_clamps_edges_in_rtl() {
     let entries = entries();
     let mut state = crate::dropdown_menu::DropdownMenuState::default();
     state.open_at_index(Some(0));
-    let menu = ContextMenuOverlay {
+    let mut menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
         anchor: Point::new(400.0, 60.0),
         state: state.clone(),
+        direction: LayoutDirection::Ltr,
     };
     let font = font(14.0);
-    let ltr = context_surfaces(&menu, (800.0, 500.0), LayoutDirection::Ltr, &font);
-    let rtl = context_surfaces(&menu, (800.0, 500.0), LayoutDirection::Rtl, &font);
+    let ltr = context_surfaces(&menu, (800.0, 500.0), &font);
+    menu.direction = LayoutDirection::Rtl;
+    let rtl = context_surfaces(&menu, (800.0, 500.0), &font);
     assert_eq!(ltr[0].rect.left, 400.0);
     assert_eq!(rtl[0].rect.right, 400.0);
     assert_eq!(ltr[0].rect.top, 60.0);
     assert_eq!(rtl[0].rect.top, 60.0);
     state.expand_submenu(vec![2, 1], None);
-    let edge = ContextMenuOverlay {
+    let mut edge = ContextMenuOverlay {
         id: 42,
         entries: &entries,
         anchor: Point::new(795.0, 495.0),
         state,
+        direction: LayoutDirection::Ltr,
     };
     for direction in [LayoutDirection::Ltr, LayoutDirection::Rtl] {
-        let panels = context_surfaces(&edge, (800.0, 500.0), direction, &font);
+        edge.direction = direction;
+        let panels = context_surfaces(&edge, (800.0, 500.0), &font);
         assert_eq!(panels.len(), 3);
         for panel in panels {
             assert!(panel.rect.left >= 8.0 && panel.rect.right <= 792.0);
@@ -245,8 +261,9 @@ fn context_menu_deeper_panel_scroll_reveals_and_hits_last_leaf() {
         entries: &entries,
         anchor: Point::new(40.0, 40.0),
         state,
+        direction: LayoutDirection::Ltr,
     };
-    let panels = context_surfaces(&menu, (800.0, 400.0), LayoutDirection::Ltr, &font(14.0));
+    let panels = context_surfaces(&menu, (800.0, 400.0), &font(14.0));
     assert_eq!(panels.len(), 3);
     assert!(panels[2].scroll_y > 0.0);
     let level = entries_at_level(&entries, &[0, 0]).unwrap();
@@ -280,6 +297,7 @@ fn context_menu_painter_and_geometry_accept_non_clone_messages_and_borrowed_labe
         entries: &entries,
         anchor: Point::new(20.0, 20.0),
         state,
+        direction: LayoutDirection::Ltr,
     };
     let mut surface = skia_safe::surfaces::raster_n32_premul((500, 400)).unwrap();
     crate::render::dropdown_menu_overlay::draw_context_menu(
@@ -291,10 +309,9 @@ fn context_menu_painter_and_geometry_accept_non_clone_messages_and_borrowed_labe
         &mut crate::render::ImageRenderCache::default(),
         &crate::Theme::dark(),
         1.0,
-        LayoutDirection::Ltr,
     );
     assert_eq!(
-        context_surfaces(&menu, (500.0, 400.0), LayoutDirection::Ltr, &font(14.0)).len(),
+        context_surfaces(&menu, (500.0, 400.0), &font(14.0)).len(),
         2
     );
     assert_ne!(
@@ -321,15 +338,17 @@ fn context_menu_child_widths_follow_theme_font_size_at_every_level() {
     .with_shortcut_label("CTRL+ROOT")];
     let mut state = crate::dropdown_menu::DropdownMenuState::default();
     state.expand_submenu(vec![0, 0], Some(0));
-    let menu = ContextMenuOverlay {
+    let mut menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
         anchor: Point::new(2500.0, 60.0),
         state,
+        direction: LayoutDirection::Ltr,
     };
     for direction in [LayoutDirection::Ltr, LayoutDirection::Rtl] {
-        let small = context_surfaces(&menu, (5000.0, 500.0), direction, &font(16.0));
-        let large = context_surfaces(&menu, (5000.0, 500.0), direction, &font(24.0));
+        menu.direction = direction;
+        let small = context_surfaces(&menu, (5000.0, 500.0), &font(16.0));
+        let large = context_surfaces(&menu, (5000.0, 500.0), &font(24.0));
         for (font_size, panels) in [(16.0, &small), (24.0, &large)] {
             assert_eq!(panels.len(), 3);
             for panel in panels {
@@ -400,16 +419,18 @@ fn context_menu_each_panel_allocates_independent_command_and_shortcut_maxima() {
     ];
     let mut state = crate::dropdown_menu::DropdownMenuState::default();
     state.expand_submenu(vec![1, 1], None);
-    let menu = ContextMenuOverlay {
+    let mut menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
         anchor: Point::new(2000.0, 20.0),
         state,
+        direction: LayoutDirection::Ltr,
     };
     let font = crate::render::text::get_cached_font(&mut HashMap::new(), "sans-serif", 18.0);
     let paint = skia_safe::Paint::default();
     for direction in [LayoutDirection::Ltr, LayoutDirection::Rtl] {
-        let panels = context_surfaces(&menu, (4000.0, 400.0), direction, &font);
+        menu.direction = direction;
+        let panels = context_surfaces(&menu, (4000.0, 400.0), &font);
         assert_eq!(panels.len(), 3);
         for (depth, panel) in panels.iter().enumerate() {
             let level = entries_at_level(&entries, &panel.level_path).unwrap();
@@ -460,16 +481,18 @@ fn context_menu_retained_fractional_font_drives_all_levels_and_live_metadata() {
     for size in [17.25_f32, 17.75] {
         let font = crate::render::get_cached_font(&mut fonts, "sans-serif", size);
         assert_eq!(font.size(), size);
-        let menu = ContextMenuOverlay {
+        let mut menu = ContextMenuOverlay {
             id: 42,
             entries: &entries,
             anchor: Point::new(3000.0, 20.0),
             state: navigation.clone(),
+            direction: LayoutDirection::Ltr,
         };
         for direction in [LayoutDirection::Ltr, LayoutDirection::Rtl] {
-            let panels = context_surfaces(&menu, viewport, direction, &font);
+            menu.direction = direction;
+            let panels = context_surfaces(&menu, viewport, &font);
             for _ in 0..3 {
-                assert_eq!(context_surfaces(&menu, viewport, direction, &font), panels);
+                assert_eq!(context_surfaces(&menu, viewport, &font), panels);
             }
             assert_eq!(panels.len(), 3);
             for (depth, panel) in panels.iter().enumerate() {
@@ -522,8 +545,9 @@ fn context_menu_retained_fractional_font_drives_all_levels_and_live_metadata() {
         entries: &entries,
         anchor: Point::new(3000.0, 20.0),
         state: navigation.clone(),
+        direction: LayoutDirection::Ltr,
     };
-    let panels = context_surfaces(&menu, viewport, LayoutDirection::Ltr, &font);
+    let panels = context_surfaces(&menu, viewport, &font);
     assert_ne!(panels[2].rect.width(), old_width);
     let leaf_point = panels[2].rect.center();
     let widget = Widget::context_menu(

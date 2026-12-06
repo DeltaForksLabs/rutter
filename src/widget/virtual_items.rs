@@ -410,6 +410,7 @@ struct InteractiveItemEligibility<'a> {
 
 impl InteractiveItemEligibility<'_> {
     fn visit<Msg>(&self, widget: &Widget<'_, Msg>, path: &mut Vec<usize>) -> Option<bool> {
+        let widget = widget.without_direction_provider();
         match widget {
             Widget::Disabled { child } => self.visit(child, path).map(|_| true),
             Widget::InteractiveVirtualListContent { items, .. }
@@ -423,7 +424,7 @@ impl InteractiveItemEligibility<'_> {
                 Some(
                     items
                         .build_item(self.index)
-                        .is_some_and(|item| matches!(item, Widget::Disabled { .. })),
+                        .is_some_and(|item| item.is_disabled()),
                 )
             }
             Widget::InteractiveVirtualListContent {

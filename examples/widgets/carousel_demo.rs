@@ -11,7 +11,10 @@ use taffy::prelude::*;
 
 use rutter::{AppLogic, CarouselConfig, RutterRunner, Theme, Widget};
 
-use super::theme_selector::{ExampleTheme, example_theme_selector};
+use super::{
+    layout::disabled_checkbox,
+    theme_selector::{ExampleTheme, example_theme_selector},
+};
 
 const ITEM_COUNT: usize = 2_000;
 
@@ -20,11 +23,15 @@ pub struct CarouselDemoState {
     theme: ExampleTheme,
     weighted_selection: Option<usize>,
     fixed_selection: Option<usize>,
+    weighted_disabled: bool,
+    fixed_disabled: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum Msg {
     ThemeChanged(ExampleTheme),
+    SetWeightedDisabled(bool),
+    SetFixedDisabled(bool),
     SelectWeighted(usize),
     SelectFixed(usize),
 }
@@ -52,6 +59,8 @@ impl AppLogic for CarouselDemo {
     fn update(state: &mut CarouselDemoState, message: Msg, _: &mut Clipboard) {
         match message {
             Msg::ThemeChanged(theme) => state.theme = theme,
+            Msg::SetWeightedDisabled(disabled) => state.weighted_disabled = disabled,
+            Msg::SetFixedDisabled(disabled) => state.fixed_disabled = disabled,
             Msg::SelectWeighted(index) => state.weighted_selection = Some(index),
             Msg::SelectFixed(index) => state.fixed_selection = Some(index),
         }
@@ -68,11 +77,22 @@ fn carousel_demo_children<'a>(state: &CarouselDemoState) -> Vec<Widget<'a, Msg>>
         heading("CarouselView", 26.0),
         super::layout::section(vec![
             status_text("Weighted [1, 6, 2]", state.weighted_selection),
-            weighted_carousel(),
+            // Keep the carousel's path stable by appending its control within the section.
+            weighted_carousel().enabled(!state.weighted_disabled),
+            disabled_checkbox(
+                "Disable weighted carousel",
+                state.weighted_disabled,
+                Msg::SetWeightedDisabled,
+            ),
         ]),
         super::layout::section(vec![
             status_text("Uncontained 220 px — free scroll", state.fixed_selection),
-            fixed_carousel(),
+            fixed_carousel().enabled(!state.fixed_disabled),
+            disabled_checkbox(
+                "Disable fixed carousel",
+                state.fixed_disabled,
+                Msg::SetFixedDisabled,
+            ),
         ]),
         heading(
             "Use the wheel or trackpad over a carousel. Click a card, then use Left/Right, Home, or End.",

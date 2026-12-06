@@ -14,6 +14,16 @@ pub enum LayoutDirection {
     Rtl,
 }
 
+impl LayoutDirection {
+    /// Convert a logical inline offset and extent to the physical left edge.
+    pub(crate) fn inline_x(self, width: f32, offset: f32, extent: f32) -> f32 {
+        match self {
+            Self::Ltr => offset,
+            Self::Rtl => width - offset - extent,
+        }
+    }
+}
+
 impl From<LayoutDirection> for taffy::style::Direction {
     fn from(direction: LayoutDirection) -> Self {
         match direction {

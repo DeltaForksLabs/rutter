@@ -42,6 +42,7 @@ struct Model {
     controlled: bool,
     password: bool,
     legacy_sliders: bool,
+    rtl_slider: bool,
     texts: [String; 3],
     sliders: [f32; 2],
     width: f32,
@@ -78,6 +79,7 @@ impl AppLogic for CapturedNativeApp {
             controlled: false,
             password: false,
             legacy_sliders: false,
+            rtl_slider: false,
             texts: Default::default(),
             sliders: [0.0; 2],
             width: 240.0,
@@ -164,7 +166,12 @@ impl AppLogic for CapturedNativeApp {
                 } else {
                     slider
                 };
-                children.push(slider.with_id(id).enabled(model.enabled));
+                let slider = slider.with_id(id).enabled(model.enabled);
+                children.push(if model.rtl_slider && id == 4 {
+                    slider.with_direction(LayoutDirection::Rtl)
+                } else {
+                    slider
+                });
             }
         }
         Widget::Column {
@@ -429,6 +436,42 @@ fn captured_native_slider_pointer_drag_keyboard_accessibility_refresh_context_an
         runner.engine.app_state.messages.last(),
         Some(&Message::Slider(context(4, 9), 51.0))
     );
+}
+
+#[test]
+fn slider_direction_override_mirrors_press_drag_and_horizontal_keys() {
+    let mut runner = runner();
+    for legacy in [false, true] {
+        runner.engine.app_state.rtl_slider = true;
+        runner.engine.app_state.legacy_sliders = legacy;
+        press_slider(&mut runner, 4, 0.25);
+        assert_eq!(runner.engine.app_state.sliders[0], 75.0);
+
+        let frame = runner.engine.runtime_caches.viewport_geometry.sliders[&4];
+        let drag_x = frame.right - 16.0 - (frame.width() - 32.0) * 0.25;
+        runner.update_slider_drag(4, drag_x).unwrap();
+        assert_eq!(runner.engine.app_state.sliders[0], 25.0);
+        runner.update_slider_drag(4, frame.left - 1.0).unwrap();
+        assert_eq!(runner.engine.app_state.sliders[0], 100.0);
+        runner.engine.cancel_slider_drag();
+
+        for (input, expected) in [
+            (NamedKey::Home, 0.0),
+            (NamedKey::ArrowLeft, 1.0),
+            (NamedKey::ArrowUp, 2.0),
+            (NamedKey::ArrowRight, 1.0),
+            (NamedKey::ArrowDown, 0.0),
+            (NamedKey::End, 100.0),
+            (NamedKey::PageDown, 90.0),
+        ] {
+            key(&mut runner, input);
+            assert_eq!(runner.engine.app_state.sliders[0], expected, "{input:?}");
+        }
+        accessibility(&mut runner, 4, Action::Increment);
+        assert_eq!(runner.engine.app_state.sliders[0], 91.0);
+        accessibility(&mut runner, 4, Action::Decrement);
+        assert_eq!(runner.engine.app_state.sliders[0], 90.0);
+    }
 }
 
 #[test]

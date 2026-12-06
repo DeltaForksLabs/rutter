@@ -58,7 +58,7 @@ fn navigate_menu_key<Msg: Clone>(
         .unwrap_or(MenuKeyOutcome::Ignored)
 }
 
-fn dropdown_inline_forward(key: &Key, direction: LayoutDirection) -> bool {
+pub(super) fn dropdown_inline_forward(key: &Key, direction: LayoutDirection) -> bool {
     matches!(
         (key, direction),
         (Key::Named(NamedKey::ArrowRight), LayoutDirection::Ltr)
@@ -161,6 +161,12 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
 
     fn handle_dropdown_item_key(&mut self, id: u64, path: Vec<usize>, key: &Key) -> bool {
         let control = self.engine.modifiers.state().control_key();
+        let direction = if matches!(key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)) {
+            self.engine
+                .control_direction(self.dropdown_direction_owner(id))
+        } else {
+            LayoutDirection::default()
+        };
         let Some(runtime) = self.engine.runtime_caches.dropdown_menus.get(&id) else {
             return false;
         };
@@ -172,8 +178,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         else {
             return false;
         };
-        let outcome =
-            navigate_menu_key(runtime, state, path, key, A::locale().direction(), control);
+        let outcome = navigate_menu_key(runtime, state, path, key, direction, control);
         match outcome {
             MenuKeyOutcome::Focus(path) => self.focus_dropdown_path(id, path),
             MenuKeyOutcome::Activate(path) => self.activate_dropdown_entry(id, path),
@@ -181,6 +186,23 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         }
         self.redraw();
         true
+    }
+
+    fn dropdown_direction_owner(&self, id: u64) -> u64 {
+        // Composite triggers are synthetic IDs; their direction belongs to the
+        // Menubar or Breadcrumb node rather than to an independent widget.
+        let caches = &self.engine.runtime_caches;
+        caches
+            .menubar_triggers
+            .get(&id)
+            .copied()
+            .or_else(|| {
+                caches
+                    .breadcrumb_focus
+                    .iter()
+                    .find_map(|(&owner, triggers)| triggers.contains(&id).then_some(owner))
+            })
+            .unwrap_or(id)
     }
 }
 

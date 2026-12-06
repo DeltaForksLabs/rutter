@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use raw_window_handle::HasWindowHandle;
-use skia_safe::{Contains, Point, Rect};
+use skia_safe::{Contains, Point};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ButtonSource, ElementState, MouseButton, PointerSource, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -22,7 +22,8 @@ use crate::engine::gpu::{GraphicsBackend, create_required_backend, validate_nati
 use crate::engine::run_error::RutterRunError;
 use crate::engine::validate_runtime_reconstruction;
 use crate::render::NativeMenuKind;
-use crate::render::collect_open_context_menus;
+use crate::render::context_menu_overlay::{collect_open_context_menus, context_surfaces};
+use crate::render::dropdown_menu_overlay::overlay_surfaces;
 use crate::render::select_overlay::collector::collect_open_dropdown_overlays_with_resources as collect_open_dropdown_overlays;
 use crate::widgets::dropdown_menu::{
     DropdownMenuSurface, build_native_menu_surfaces, resolve_native_menu_surfaces,
@@ -167,12 +168,10 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         let theme = A::theme_for(&self.engine.app_state);
         let widget = A::view(&mut self.engine.app_state);
         validate_runtime_reconstruction(self.engine.widget_id_snapshot.as_ref(), &widget)?;
-        let mut contexts = Vec::new();
-        collect_open_context_menus(
+        let contexts = collect_open_context_menus(
             &widget,
             &self.engine.widget_states,
-            &mut Vec::new(),
-            &mut contexts,
+            A::locale().direction(),
         );
         if let Some(context) = contexts.last() {
             let font = crate::render::text::get_cached_font(
@@ -184,7 +183,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                 context.anchor,
                 context.entries,
                 &context.state,
-                A::locale().direction(),
+                context.direction,
                 &|entries| crate::widget::estimate_context_menu_width(entries, &font),
             );
             return Ok(menu_request(
@@ -215,7 +214,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             return Ok(NativeMenuRequest::Closed);
         };
         let origin = Point::new(
-            match A::locale().direction() {
+            match dropdown.direction {
                 crate::i18n::LayoutDirection::Ltr => dropdown.anchor.left,
                 crate::i18n::LayoutDirection::Rtl => dropdown.anchor.right,
             },
@@ -225,7 +224,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             origin,
             &dropdown.entries,
             &dropdown.state,
-            A::locale().direction(),
+            dropdown.direction,
             &crate::widgets::dropdown_menu::estimate_level_width,
         );
         Ok(menu_request(
@@ -689,12 +688,10 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                 })
             }
             NativeMenuKind::Context(_) => {
-                let mut menus = Vec::new();
-                collect_open_context_menus(
+                let menus = collect_open_context_menus(
                     &widget,
                     &self.engine.widget_states,
-                    &mut Vec::new(),
-                    &mut menus,
+                    A::locale().direction(),
                 );
                 menus.iter().find(|menu| menu.id == id).and_then(|menu| {
                     crate::render::context_menu_overlay::context_entry_hit(menu, surface, point)
@@ -723,21 +720,15 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         validate_runtime_reconstruction(self.engine.widget_id_snapshot.as_ref(), &widget)?;
         let surfaces = match kind {
             NativeMenuKind::Context(id) => {
-                let mut menus = Vec::new();
-                collect_open_context_menus(
+                let menus = collect_open_context_menus(
                     &widget,
                     &self.engine.widget_states,
-                    &mut Vec::new(),
-                    &mut menus,
+                    A::locale().direction(),
                 );
-                menus.iter().find(|menu| menu.id == id).map(|menu| {
-                    crate::render::context_menu_overlay::context_surfaces(
-                        menu,
-                        viewport,
-                        A::locale().direction(),
-                        &font,
-                    )
-                })
+                menus
+                    .iter()
+                    .find(|menu| menu.id == id)
+                    .map(|menu| context_surfaces(menu, viewport, &font))
             }
             NativeMenuKind::Dropdown(id) => {
                 let menus = collect_open_dropdown_overlays(
@@ -750,15 +741,10 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                         self.engine.image_cache.rich_text_renderer(),
                     )),
                 );
-                menus.iter().find(|menu| menu.id == id).map(|menu| {
-                    crate::widgets::dropdown_menu::build_open_menu_surfaces(
-                        menu.anchor,
-                        &menu.entries,
-                        &menu.state,
-                        Rect::from_xywh(0.0, 0.0, viewport.0, viewport.1),
-                        A::locale().direction(),
-                    )
-                })
+                menus
+                    .iter()
+                    .find(|menu| menu.id == id)
+                    .map(|menu| overlay_surfaces(menu, viewport))
             }
         };
         Ok(surfaces.is_some_and(|surfaces| {

@@ -12,7 +12,7 @@ use taffy::prelude::*;
 use rutter::{AppLogic, RutterRunner, Theme, VirtualSelection, Widget};
 
 use super::{
-    layout::responsive_width,
+    layout::{disabled_checkbox, responsive_width},
     theme_selector::{ExampleTheme, example_theme_selector},
 };
 
@@ -23,11 +23,13 @@ pub struct VListDemoState {
     pub theme: ExampleTheme,
     pub selected: Vec<usize>,
     pub filter: String,
+    disabled: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum Msg {
     Theme(ExampleTheme),
+    SetDisabled(bool),
     Selection(Vec<usize>),
     Filter(String),
 }
@@ -85,6 +87,7 @@ impl AppLogic for VListDemo {
                     size: 14.0,
                     style: Style::default(),
                 },
+                disabled_checkbox("Disable virtual list", s.disabled, Msg::SetDisabled),
                 Widget::virtual_list_with_selection(
                     32.0,
                     TOTAL_ITEMS,
@@ -98,7 +101,8 @@ impl AppLogic for VListDemo {
                     VirtualSelection::multiple(&s.selected, Msg::Selection),
                     list_s,
                 )
-                .with_id(60),
+                .with_id(60)
+                .enabled(!s.disabled),
                 Widget::Text {
                     content: "Arraste para selecionar um intervalo. Shift estende; Ctrl/Command alterna ou adiciona."
                         .into(),
@@ -113,6 +117,7 @@ impl AppLogic for VListDemo {
     fn update(s: &mut VListDemoState, msg: Msg, _: &mut Clipboard) {
         match msg {
             Msg::Theme(theme) => s.theme = theme,
+            Msg::SetDisabled(disabled) => s.disabled = disabled,
             Msg::Selection(selected) => s.selected = selected,
             Msg::Filter(v) => s.filter = v,
         }

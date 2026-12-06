@@ -101,6 +101,7 @@ use taffy::Direction;
 use taffy::prelude::{NodeId, TaffyTree};
 
 use self::clock::{ClockRenderInput, draw_clock};
+use self::context_menu_overlay::collect_open_context_menus;
 use self::control_icons::{ControlChevronDirection, draw_control_chevron, draw_search_magnifier};
 use self::counter::{CounterRenderInput, draw_counter};
 use self::custom::{CustomRenderFrame, draw_custom_widget};
@@ -133,10 +134,10 @@ use crate::layout::{
 use crate::render::hit_test::{dialog_card_rect, modal_card_rect, popover_rect};
 use crate::theme::Theme;
 use crate::widget::{
-    ButtonVariant, ContextMenuEntry, CounterConfig, CustomWidgetState, DialogAction,
-    DialogPosition, InputState, KeyedVirtualItems, Orientation, ToastKind, ToastPosition,
-    VirtualSelectionWith, Widget, is_interactive_virtual_item_path,
-    pop_interactive_virtual_item_path, push_interactive_virtual_item_path,
+    ButtonVariant, CounterConfig, CustomWidgetState, DialogAction, DialogPosition, InputState,
+    KeyedVirtualItems, Orientation, ToastKind, ToastPosition, VirtualSelectionWith, Widget,
+    is_interactive_virtual_item_path, pop_interactive_virtual_item_path,
+    push_interactive_virtual_item_path,
 };
 use crate::widgets::carousel::geometry::{CarouselItemFrame, carousel_item_frames};
 use crate::widgets::rich_text::OwnedRichTextSpec;
@@ -160,13 +161,6 @@ struct ToastOverlay<'a> {
     position: ToastPosition,
     progress: f32,
     created_at: Instant,
-}
-
-pub(crate) struct ContextMenuOverlay<'a, Msg> {
-    pub(crate) id: u64,
-    pub(crate) entries: &'a [ContextMenuEntry<'a, Msg>],
-    pub(crate) anchor: Point,
-    pub(crate) state: crate::dropdown_menu::DropdownMenuState,
 }
 
 /// The menu rendered in a separate native surface, if one is available.
@@ -460,7 +454,6 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
         font_cache,
         theme,
         scale,
-        node_layout_direction(taffy, node),
         native_menu,
         image_cache,
     );
@@ -574,6 +567,7 @@ fn draw_popover_overlays<'w, Msg>(
     path: &mut Vec<usize>,
     abs: Point,
 ) {
+    let widget = widget.without_direction_provider();
     let Ok(layout) = taffy.layout(node) else {
         return;
     };
@@ -936,9 +930,7 @@ fn draw_context_menu_overlays<'w, Msg>(
     native_menu: Option<NativeMenuKind>,
     direction: LayoutDirection,
 ) {
-    let mut overlays = Vec::new();
-    let mut path = Vec::new();
-    collect_open_context_menus(widget, widget_states, &mut path, &mut overlays);
+    let overlays = collect_open_context_menus(widget, widget_states, direction);
     if overlays.is_empty() {
         return;
     }
@@ -965,7 +957,6 @@ fn draw_context_menu_overlays<'w, Msg>(
             image_cache,
             theme,
             scale,
-            direction,
         );
     }
     canvas.restore();
@@ -977,6 +968,7 @@ fn collect_visible_toasts<'w, Msg>(
     path: &mut Vec<usize>,
     out: &mut Vec<ToastOverlay<'w>>,
 ) {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Toast {
             visible,
@@ -1054,97 +1046,6 @@ fn collect_visible_toasts<'w, Msg>(
         } => {
             path.push(0);
             collect_visible_toasts(child, widget_states, path, out);
-            path.pop();
-        }
-        _ => {}
-    }
-}
-
-pub(crate) fn collect_open_context_menus<'w, Msg>(
-    widget: &Widget<'w, Msg>,
-    widget_states: &HashMap<u64, WidgetState>,
-    path: &mut Vec<usize>,
-    out: &mut Vec<ContextMenuOverlay<'w, Msg>>,
-) {
-    match widget {
-        Widget::ContextMenu { child, entries, .. } => {
-            let resolved_id = widget.resolved_id(path).unwrap();
-            if let Some(menu) = widget_states
-                .get(&resolved_id)
-                .and_then(|state| state.as_context_menu())
-                && menu.is_open
-            {
-                let mut navigation = menu.navigation.clone();
-                if !navigation.is_open() {
-                    navigation.open_at_index(None);
-                }
-                out.push(ContextMenuOverlay {
-                    id: resolved_id,
-                    entries,
-                    anchor: Point::new(menu.anchor_x, menu.anchor_y),
-                    state: navigation,
-                });
-            }
-            path.push(0);
-            collect_open_context_menus(child, widget_states, path, out);
-            path.pop();
-        }
-        Widget::Column { children, .. } | Widget::Row { children, .. } => {
-            for (index, child) in children.iter().enumerate() {
-                path.push(index);
-                collect_open_context_menus(child, widget_states, path, out);
-                path.pop();
-            }
-        }
-        Widget::Container { child, .. }
-        | Widget::PointerRegion { child, .. }
-        | Widget::PointerRegionWith { child, .. }
-        | Widget::Tooltip { child, .. }
-        | Widget::ScrollView { child, .. }
-        | Widget::TableOfContents { child, .. } => {
-            path.push(0);
-            collect_open_context_menus(child, widget_states, path, out);
-            path.pop();
-        }
-        Widget::Popover {
-            anchor,
-            content,
-            open,
-            ..
-        } => {
-            path.push(0);
-            collect_open_context_menus(anchor, widget_states, path, out);
-            path.pop();
-            if *open {
-                path.push(1);
-                collect_open_context_menus(content, widget_states, path, out);
-                path.pop();
-            }
-        }
-        Widget::Accordion {
-            expanded: true,
-            child,
-            ..
-        } => {
-            path.push(0);
-            collect_open_context_menus(child, widget_states, path, out);
-            path.pop();
-        }
-        Widget::Modal {
-            visible: true,
-            child,
-            ..
-        }
-        | Widget::Dialog {
-            visible: true,
-            child,
-            ..
-        }
-        | Widget::Drawer {
-            open: true, child, ..
-        } => {
-            path.push(0);
-            collect_open_context_menus(child, widget_states, path, out);
             path.pop();
         }
         _ => {}
@@ -1234,15 +1135,13 @@ pub(crate) fn draw_native_menu_with_surfaces<Msg>(
                 mouse,
                 fonts,
                 theme,
-                direction,
                 surfaces,
                 image_cache,
                 scale,
             );
         }
         NativeMenuKind::Context(id) => {
-            let mut overlays = Vec::new();
-            collect_open_context_menus(widget, states, &mut Vec::new(), &mut overlays);
+            let overlays = collect_open_context_menus(widget, states, direction);
             if let Some(overlay) = overlays.iter().find(|overlay| overlay.id == id) {
                 let font = get_cached_font(fonts, "sans-serif", theme.font_body);
                 dropdown_menu_overlay::draw_context_menu_with_surfaces(
@@ -1254,7 +1153,6 @@ pub(crate) fn draw_native_menu_with_surfaces<Msg>(
                     image_cache,
                     theme,
                     scale,
-                    direction,
                     surfaces,
                 );
             }
@@ -1285,6 +1183,7 @@ fn draw_widgets_impl<'w, Msg>(
     scale: f32,
     path: &mut Vec<usize>,
 ) {
+    let widget = widget.without_direction_provider();
     if let Widget::Disabled { child } = widget {
         // Fade the composited subtree rather than individual primitives, so
         // overlapping text and backgrounds retain their relative contrast.
@@ -1325,6 +1224,7 @@ fn draw_widgets_impl<'w, Msg>(
 
     match widget {
         Widget::Disabled { .. } => unreachable!("disabled subtree handled before drawing"),
+        Widget::DirectionProvider { .. } => unreachable!("direction was resolved by layout"),
         Widget::Avatar {
             avatar, entries, ..
         } => {
@@ -1888,6 +1788,7 @@ fn draw_widgets_impl<'w, Msg>(
                 LabeledControlRenderInput {
                     canvas,
                     label,
+                    direction: node_layout_direction(taffy, node),
                     is_focused,
                     size,
                     mouse: local_mouse,
@@ -1896,9 +1797,15 @@ fn draw_widgets_impl<'w, Msg>(
                 },
             )
         }
-        Widget::Switch { checked, .. } | Widget::SwitchWith { checked, .. } => {
-            draw_switch(canvas, *checked, is_focused, size, local_mouse, theme)
-        }
+        Widget::Switch { checked, .. } | Widget::SwitchWith { checked, .. } => draw_switch(
+            canvas,
+            *checked,
+            is_focused,
+            size,
+            local_mouse,
+            theme,
+            node_layout_direction(taffy, node),
+        ),
         Widget::Radio {
             selected, label, ..
         }
@@ -1909,6 +1816,7 @@ fn draw_widgets_impl<'w, Msg>(
             LabeledControlRenderInput {
                 canvas,
                 label,
+                direction: node_layout_direction(taffy, node),
                 is_focused,
                 size,
                 mouse: local_mouse,
@@ -1933,6 +1841,7 @@ fn draw_widgets_impl<'w, Msg>(
                 value: *value,
                 min: *min,
                 max: *max,
+                direction: node_layout_direction(taffy, node),
                 is_focused,
                 size,
                 mouse: local_mouse,
@@ -1982,6 +1891,7 @@ fn draw_widgets_impl<'w, Msg>(
                 value_text: &config.value().to_string(),
                 can_decrement,
                 can_increment,
+                direction: node_layout_direction(taffy, node),
                 is_focused,
                 size,
                 mouse: local_mouse,
@@ -2014,7 +1924,15 @@ fn draw_widgets_impl<'w, Msg>(
             } else {
                 0.0
             };
-            draw_progress_bar(canvas, *value, *indeterminate, anim_offset, size, theme);
+            draw_progress_bar(
+                canvas,
+                *value,
+                *indeterminate,
+                anim_offset,
+                size,
+                theme,
+                node_layout_direction(taffy, node),
+            );
         }
         Widget::Spinner { .. } => {
             let resolved_id = resolved_id.unwrap();
@@ -2199,15 +2117,13 @@ fn draw_widgets_impl<'w, Msg>(
             }
         }
         Widget::TabBar { tabs, active, .. } | Widget::TabBarWith { tabs, active, .. } => {
-            let tab_w = size.0 / tabs.len().max(1) as f32;
-            let anim_x = *active as f32 * tab_w;
             let focused_tab =
                 (0..tabs.len()).find(|index| focused_id == widget.tab_focus_id(path, *index));
             draw_tabbar(TabbarRenderInput {
                 canvas,
                 tabs,
                 active: *active,
-                anim_x,
+                direction: node_layout_direction(taffy, node),
                 focused_tab,
                 size,
                 mouse: local_mouse,
@@ -2224,6 +2140,7 @@ fn draw_widgets_impl<'w, Msg>(
             draw_accordion_header(AccordionHeaderRenderInput {
                 canvas,
                 title,
+                direction: node_layout_direction(taffy, node),
                 expanded: *expanded,
                 is_focused,
                 size,
@@ -3146,11 +3063,47 @@ fn begin_rounded_container_clip(canvas: &Canvas, size: (f32, f32), radius: f32) 
     true
 }
 
+pub(crate) struct TabBarGeometry {
+    size: (f32, f32),
+    count: usize,
+    tab_width: f32,
+    direction: LayoutDirection,
+}
+
+impl TabBarGeometry {
+    pub(crate) fn new(size: (f32, f32), count: usize, direction: LayoutDirection) -> Self {
+        Self {
+            size,
+            count,
+            tab_width: size.0 / count.max(1) as f32,
+            direction,
+        }
+    }
+
+    pub(crate) fn rect(&self, index: usize) -> SkiaRect {
+        let offset = index as f32 * self.tab_width;
+        let x = self.direction.inline_x(self.size.0, offset, self.tab_width);
+        SkiaRect::from_xywh(x, 0.0, self.tab_width, self.size.1)
+    }
+
+    fn index_at(&self, x: f32) -> Option<usize> {
+        let last = self.count.checked_sub(1)?;
+        if self.tab_width <= 0.0 {
+            return None;
+        }
+        let physical_index = ((x / self.tab_width).floor() as usize).min(last);
+        Some(match self.direction {
+            LayoutDirection::Ltr => physical_index,
+            LayoutDirection::Rtl => last - physical_index,
+        })
+    }
+}
+
 struct TabbarRenderInput<'a> {
     canvas: &'a Canvas,
     tabs: &'a [&'a str],
     active: usize,
-    anim_x: f32,
+    direction: LayoutDirection,
     focused_tab: Option<usize>,
     size: (f32, f32),
     mouse: Point,
@@ -3163,7 +3116,7 @@ fn draw_tabbar(input: TabbarRenderInput<'_>) {
         canvas,
         tabs,
         active,
-        anim_x,
+        direction,
         focused_tab,
         size,
         mouse,
@@ -3173,7 +3126,7 @@ fn draw_tabbar(input: TabbarRenderInput<'_>) {
     if tabs.is_empty() {
         return;
     }
-    let tab_w = size.0 / tabs.len() as f32;
+    let geometry = TabBarGeometry::new(size, tabs.len(), direction);
     let bar_h = 2.0_f32;
 
     let mut bg = Paint::default();
@@ -3188,15 +3141,16 @@ fn draw_tabbar(input: TabbarRenderInput<'_>) {
     canvas.draw_line((0.0, size.1 - 0.5), (size.0, size.1 - 0.5), &border);
 
     for (i, tab) in tabs.iter().enumerate() {
-        let tx = i as f32 * tab_w;
-        let hov = SkiaRect::from_xywh(tx, 0.0, tab_w, size.1).contains(mouse);
+        let rect = geometry.rect(i);
+        let tab_w = rect.width();
+        let hov = rect.contains(mouse);
         // The active tab already has an underline; retain the outline only
         // when keyboard focus needs to identify a different, unselected tab.
         if focused_tab == Some(i) && i != active {
             draw_focus_outline(
                 canvas,
                 SkiaRect::from_xywh(
-                    tx + 3.0,
+                    rect.left + 3.0,
                     3.0,
                     (tab_w - 6.0).max(0.0),
                     (size.1 - 7.0).max(0.0),
@@ -3217,7 +3171,7 @@ fn draw_tabbar(input: TabbarRenderInput<'_>) {
         p.set_color(tc);
         p.set_anti_alias(true);
         let tw = measure_single_line_text(&f, tab, &p);
-        let x = tx + (tab_w - tw) / 2.0;
+        let x = rect.left + (tab_w - tw) / 2.0;
         let y = size.1 / 2.0 + theme.font_body / 3.0;
         draw_single_line_text(canvas, tab, (x, y), &f, &p);
     }
@@ -3225,9 +3179,15 @@ fn draw_tabbar(input: TabbarRenderInput<'_>) {
     let mut up = Paint::default();
     up.set_color(theme.primary);
     up.set_anti_alias(true);
+    let active_rect = geometry.rect(active);
     canvas.draw_rrect(
         RRect::new_rect_xy(
-            SkiaRect::from_xywh(anim_x + 4.0, size.1 - bar_h, tab_w - 8.0, bar_h),
+            SkiaRect::from_xywh(
+                active_rect.left + 4.0,
+                size.1 - bar_h,
+                active_rect.width() - 8.0,
+                bar_h,
+            ),
             1.0,
             1.0,
         ),
@@ -3664,6 +3624,7 @@ fn draw_text_input_runs<'a>(
 pub(super) struct AccordionHeaderRenderInput<'a> {
     canvas: &'a Canvas,
     title: &'a str,
+    direction: LayoutDirection,
     expanded: bool,
     is_focused: bool,
     size: (f32, f32),
@@ -3740,6 +3701,7 @@ pub(super) fn draw_accordion_header(input: AccordionHeaderRenderInput<'_>) {
     let AccordionHeaderRenderInput {
         canvas,
         title,
+        direction,
         expanded,
         is_focused,
         size,
@@ -3776,41 +3738,37 @@ pub(super) fn draw_accordion_header(input: AccordionHeaderRenderInput<'_>) {
         );
     }
 
-    let f = get_cached_font(font_cache, "sans-serif", theme.font_body);
-    let mut tp = Paint::default();
-    tp.set_color(theme.on_surface);
-    tp.set_anti_alias(true);
     let caret_direction = if expanded {
         ControlChevronDirection::Down
+    } else if direction == LayoutDirection::Rtl {
+        ControlChevronDirection::Left
     } else {
         ControlChevronDirection::Right
     };
+    let inset = crate::spacing::LG;
     let caret_bounds = draw_control_chevron(
         canvas,
-        Point::new(size.0 - 16.0, header_h / 2.0),
+        Point::new(
+            direction.inline_x(size.0, size.0 - inset, 0.0),
+            header_h / 2.0,
+        ),
         4.0,
         caret_direction,
         theme.on_surface,
     );
-    canvas.save();
-    canvas.clip_rect(
-        SkiaRect::from_ltrb(
-            16.0,
-            0.0,
-            (caret_bounds.left - CONTROL_ICON_TEXT_GAP).max(16.0),
-            header_h,
-        ),
-        None,
-        true,
-    );
-    draw_single_line_text(
+    let (left, right) = match direction {
+        LayoutDirection::Ltr => (inset, caret_bounds.left - CONTROL_ICON_TEXT_GAP),
+        LayoutDirection::Rtl => (caret_bounds.right + CONTROL_ICON_TEXT_GAP, size.0 - inset),
+    };
+    field::draw_annotation(
         canvas,
         title,
-        (16.0, header_h / 2.0 + theme.font_body / 3.0),
-        &f,
-        &tp,
+        SkiaRect::from_xywh(left, 0.0, (right - left).max(0.0), header_h),
+        theme.font_body,
+        theme.on_surface,
+        direction,
+        font_cache,
     );
-    canvas.restore();
 }
 
 fn draw_progress_bar(
@@ -3820,6 +3778,7 @@ fn draw_progress_bar(
     anim_offset: f32,
     size: (f32, f32),
     theme: &Theme,
+    direction: LayoutDirection,
 ) {
     let h = 4.0_f32;
     let y = (size.1 - h) / 2.0;
@@ -3843,7 +3802,12 @@ fn draw_progress_bar(
             canvas.clip_rect(track, None, true);
             canvas.draw_rrect(
                 RRect::new_rect_xy(
-                    SkiaRect::from_xywh(clip_start, y, visible_w, h),
+                    SkiaRect::from_xywh(
+                        direction.inline_x(size.0, clip_start, visible_w),
+                        y,
+                        visible_w,
+                        h,
+                    ),
                     h / 2.0,
                     h / 2.0,
                 ),
@@ -3854,7 +3818,11 @@ fn draw_progress_bar(
     } else {
         let fw = (value.clamp(0.0, 1.0) * size.0).max(0.0);
         canvas.draw_rrect(
-            RRect::new_rect_xy(SkiaRect::from_xywh(0.0, y, fw, h), h / 2.0, h / 2.0),
+            RRect::new_rect_xy(
+                SkiaRect::from_xywh(direction.inline_x(size.0, 0.0, fw), y, fw, h),
+                h / 2.0,
+                h / 2.0,
+            ),
             &fp,
         );
     }
@@ -4505,7 +4473,10 @@ fn draw_carousel_item_content<'w, Msg>(
     }
 }
 
-fn node_layout_direction(taffy: &TaffyTree<RutterContext>, node: NodeId) -> LayoutDirection {
+pub(crate) fn node_layout_direction(
+    taffy: &TaffyTree<RutterContext>,
+    node: NodeId,
+) -> LayoutDirection {
     match taffy.style(node).map(|style| style.direction) {
         Ok(Direction::Rtl) => LayoutDirection::Rtl,
         _ => LayoutDirection::Ltr,
@@ -5446,6 +5417,7 @@ fn button_border_color(hovered: bool, accent: SkiaColor, theme: &Theme) -> SkiaC
 struct LabeledControlRenderInput<'a> {
     canvas: &'a Canvas,
     label: &'a str,
+    direction: LayoutDirection,
     is_focused: bool,
     size: (f32, f32),
     mouse: Point,
@@ -5457,6 +5429,7 @@ fn draw_checkbox(checked: bool, input: LabeledControlRenderInput<'_>) {
     let LabeledControlRenderInput {
         canvas,
         label,
+        direction,
         is_focused,
         size,
         mouse,
@@ -5464,7 +5437,12 @@ fn draw_checkbox(checked: bool, input: LabeledControlRenderInput<'_>) {
         theme,
     } = input;
     let box_size = 18.0_f32;
-    let box_rect = SkiaRect::from_xywh(0.0, (size.1 - box_size) / 2.0, box_size, box_size);
+    let box_rect = SkiaRect::from_xywh(
+        direction.inline_x(size.0, 0.0, box_size),
+        (size.1 - box_size) / 2.0,
+        box_size,
+        box_size,
+    );
     let hovered = SkiaRect::from_xywh(0.0, 0.0, size.0, size.1).contains(mouse);
     let fill = if checked {
         theme.primary
@@ -5511,14 +5489,18 @@ fn draw_checkbox(checked: bool, input: LabeledControlRenderInput<'_>) {
             canvas,
             label,
             SkiaRect::from_xywh(
-                box_size + 8.0,
+                direction.inline_x(
+                    size.0,
+                    box_size + crate::spacing::SM,
+                    (size.0 - box_size - crate::spacing::SM).max(0.0),
+                ),
                 0.0,
                 (size.0 - box_size - 8.0).max(0.0),
                 size.1,
             ),
             theme.font_body,
             Theme::alpha(theme.on_surface, 220),
-            LayoutDirection::Ltr,
+            direction,
             font_cache,
         );
     }
@@ -5535,7 +5517,7 @@ fn draw_checkbox(checked: bool, input: LabeledControlRenderInput<'_>) {
         draw_focus_outline(
             canvas,
             SkiaRect::from_xywh(
-                -4.0,
+                direction.inline_x(size.0, -4.0, focus_w.min(size.0) + 8.0),
                 (size.1 - focus_h) / 2.0 - 4.0,
                 focus_w.min(size.0) + 8.0,
                 focus_h + 8.0,
@@ -5553,6 +5535,7 @@ fn draw_switch(
     size: (f32, f32),
     mouse: Point,
     theme: &Theme,
+    direction: LayoutDirection,
 ) {
     let track_w = 40.0_f32;
     let track_h = 22.0_f32;
@@ -5570,7 +5553,12 @@ fn draw_switch(
     tp.set_anti_alias(true);
     canvas.draw_rrect(
         RRect::new_rect_xy(
-            SkiaRect::from_xywh(0.0, ty, track_w, track_h),
+            SkiaRect::from_xywh(
+                direction.inline_x(size.0, 0.0, track_w),
+                ty,
+                track_w,
+                track_h,
+            ),
             track_h / 2.0,
             track_h / 2.0,
         ),
@@ -5588,11 +5576,20 @@ fn draw_switch(
         theme.on_surface
     });
     bp.set_anti_alias(true);
-    canvas.draw_circle((thumb_x, ty + track_h / 2.0), thumb_r, &bp);
+    canvas.draw_circle(
+        (direction.inline_x(size.0, thumb_x, 0.0), ty + track_h / 2.0),
+        thumb_r,
+        &bp,
+    );
     if is_focused {
         draw_focus_outline_with_colors(
             canvas,
-            SkiaRect::from_xywh(-3.0, ty - 3.0, track_w + 6.0, track_h + 6.0),
+            SkiaRect::from_xywh(
+                direction.inline_x(size.0, -3.0, track_w + 6.0),
+                ty - 3.0,
+                track_w + 6.0,
+                track_h + 6.0,
+            ),
             track_h / 2.0,
             if checked {
                 theme.primary
@@ -5608,6 +5605,7 @@ fn draw_radio(selected: bool, input: LabeledControlRenderInput<'_>) {
     let LabeledControlRenderInput {
         canvas,
         label,
+        direction,
         is_focused,
         size,
         mouse,
@@ -5615,7 +5613,7 @@ fn draw_radio(selected: bool, input: LabeledControlRenderInput<'_>) {
         theme,
     } = input;
     let r = 9.0_f32;
-    let cx = r;
+    let cx = direction.inline_x(size.0, r, 0.0);
     let cy = size.1 / 2.0;
     let hov = SkiaRect::from_xywh(0.0, 0.0, size.0, size.1).contains(mouse);
     let mut bp = Paint::default();
@@ -5645,14 +5643,18 @@ fn draw_radio(selected: bool, input: LabeledControlRenderInput<'_>) {
             canvas,
             label,
             SkiaRect::from_xywh(
-                r * 2.0 + 8.0,
+                direction.inline_x(
+                    size.0,
+                    r * 2.0 + crate::spacing::SM,
+                    (size.0 - r * 2.0 - crate::spacing::SM).max(0.0),
+                ),
                 0.0,
                 (size.0 - r * 2.0 - 8.0).max(0.0),
                 size.1,
             ),
             theme.font_body,
             theme.on_surface,
-            LayoutDirection::Ltr,
+            direction,
             font_cache,
         );
     }
@@ -5669,7 +5671,7 @@ fn draw_radio(selected: bool, input: LabeledControlRenderInput<'_>) {
         draw_focus_outline(
             canvas,
             SkiaRect::from_xywh(
-                -4.0,
+                direction.inline_x(size.0, -4.0, focus_w.min(size.0) + 8.0),
                 (size.1 - focus_h) / 2.0 - 4.0,
                 focus_w.min(size.0) + 8.0,
                 focus_h + 8.0,
@@ -5680,11 +5682,18 @@ fn draw_radio(selected: bool, input: LabeledControlRenderInput<'_>) {
     }
 }
 
+/// The physical track inset and width, shared by paint, press and drag.
+pub(crate) fn slider_track(width: f32) -> (f32, f32) {
+    let pad = 16.0_f32.min(width / 2.0);
+    (pad, width - pad * 2.0)
+}
+
 struct SliderRenderInput<'a> {
     canvas: &'a Canvas,
     value: f32,
     min: f32,
     max: f32,
+    direction: LayoutDirection,
     is_focused: bool,
     size: (f32, f32),
     mouse: Point,
@@ -5698,19 +5707,21 @@ fn draw_slider(input: SliderRenderInput<'_>) {
         value,
         min,
         max,
+        direction,
         is_focused,
         size,
         mouse,
         is_dragging,
         theme,
     } = input;
-    let pad = 16.0_f32;
     let track_y = size.1 / 2.0;
     let track_h = 4.0_f32;
     let thumb_r = 8.0_f32;
     let norm = ((value - min) / (max - min).max(f32::EPSILON)).clamp(0.0, 1.0);
-    let track_w = size.0 - pad * 2.0;
-    let thumb_x = pad + norm * track_w;
+    let (pad, track_w) = slider_track(size.0);
+    let active_w = norm * track_w;
+    let inactive_w = track_w - active_w;
+    let thumb_x = pad + direction.inline_x(track_w, active_w, 0.0);
     let hovered = SkiaRect::from_xywh(0.0, 0.0, size.0, size.1).contains(mouse);
 
     let mut tp = Paint::default();
@@ -5719,9 +5730,9 @@ fn draw_slider(input: SliderRenderInput<'_>) {
     canvas.draw_rrect(
         RRect::new_rect_xy(
             SkiaRect::from_xywh(
-                thumb_x,
+                pad + direction.inline_x(track_w, active_w, inactive_w),
                 track_y - track_h / 2.0,
-                size.0 - pad - thumb_x,
+                inactive_w,
                 track_h,
             ),
             track_h / 2.0,
@@ -5734,7 +5745,12 @@ fn draw_slider(input: SliderRenderInput<'_>) {
     ap.set_anti_alias(true);
     canvas.draw_rrect(
         RRect::new_rect_xy(
-            SkiaRect::from_xywh(pad, track_y - track_h / 2.0, thumb_x - pad, track_h),
+            SkiaRect::from_xywh(
+                pad + direction.inline_x(track_w, 0.0, active_w),
+                track_y - track_h / 2.0,
+                active_w,
+                track_h,
+            ),
             track_h / 2.0,
             track_h / 2.0,
         ),

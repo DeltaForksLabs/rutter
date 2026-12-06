@@ -31,6 +31,7 @@ struct ChoiceModel {
     checked: bool,
     legacy: bool,
     manual_tabs: bool,
+    rtl_tab_owner: bool,
     enabled: bool,
     visible: bool,
     active_tabs: [usize; 2],
@@ -136,6 +137,7 @@ impl AppLogic for ChoiceApp {
             checked: false,
             legacy: false,
             manual_tabs: false,
+            rtl_tab_owner: false,
             enabled: true,
             visible: true,
             active_tabs: [0; 2],
@@ -152,6 +154,11 @@ impl AppLogic for ChoiceApp {
                 (0..8)
                     .map(|slot| {
                         let widget = choice(slot, model);
+                        let widget = if model.rtl_tab_owner && slot == 6 {
+                            widget.with_direction(LayoutDirection::Rtl)
+                        } else {
+                            widget
+                        };
                         if model.duplicate_tabs && slot >= 6 {
                             widget.with_id(76)
                         } else if model.manual_tabs && slot >= 6 {
@@ -596,6 +603,7 @@ fn captured_choices_dirty_disable_or_removal_blocks_pointer_keyboard_and_accessi
 fn captured_choices_tab_traversal_and_manual_tab_navigation_match_legacy_forms() {
     let mut runner = choice_runner();
     runner.engine.app_state.manual_tabs = true;
+    runner.engine.app_state.rtl_tab_owner = true;
     publish_choices(&mut runner);
     let order = ids(&runner);
     runner.focus_widget(None);
@@ -624,6 +632,16 @@ fn captured_choices_tab_traversal_and_manual_tab_navigation_match_legacy_forms()
                 (NamedKey::ArrowUp, 0),
                 (NamedKey::Enter, 0),
             ] {
+                choice_key(&mut runner, key);
+                assert_eq!(runner.engine.focused_widget_id, Some(focus_ids[index]));
+                assert_eq!(
+                    runner.engine.app_state.messages.last(),
+                    Some(&expected(slot, if legacy { 0 } else { 30 }, index))
+                );
+            }
+            let (left, right) = if slot == 6 { (2, 0) } else { (0, 2) };
+            for (key, index) in [(NamedKey::ArrowLeft, left), (NamedKey::ArrowRight, right)] {
+                runner.focus_widget(Some(focus_ids[1]));
                 choice_key(&mut runner, key);
                 assert_eq!(runner.engine.focused_widget_id, Some(focus_ids[index]));
                 assert_eq!(

@@ -16,6 +16,7 @@ fn overlay<'a>(
 ) -> DropdownOverlay<'a> {
     DropdownOverlay {
         id: 42,
+        direction: LayoutDirection::Ltr,
         entries: crate::widgets::dropdown_menu::display_entries(entries),
         anchor: SkiaRect::from_xywh(20.0, 20.0, 100.0, 32.0),
         visible_anchor: SkiaRect::from_xywh(20.0, 20.0, 100.0, 32.0),
@@ -48,7 +49,7 @@ fn root_and_submenu_are_independent_top_level_surfaces() {
     assert!(state.open_submenu(&entries, vec![0]));
     let overlay = overlay(&entries, state);
 
-    let surfaces = overlay_surfaces(&overlay, viewport(), LayoutDirection::Ltr);
+    let surfaces = overlay_surfaces(&overlay, viewport());
 
     assert_eq!(surfaces.len(), 2);
     assert_eq!(surfaces[0].level_path, Vec::<usize>::new());
@@ -63,12 +64,7 @@ fn open_trigger_is_exempt_from_outside_dismissal() {
     state.open_at_first(&entries);
     let overlay = overlay(&entries, state);
 
-    let hit = hit_test_dropdown_menu_overlay(
-        &[overlay],
-        Point::new(40.0, 36.0),
-        viewport(),
-        LayoutDirection::Ltr,
-    );
+    let hit = hit_test_dropdown_menu_overlay(&[overlay], Point::new(40.0, 36.0), viewport());
 
     assert_eq!(hit, Some(DropdownMenuOverlayHit::Trigger { id: 42 }));
 }
@@ -81,12 +77,7 @@ fn clipped_trigger_exempts_only_its_visible_region() {
     let mut overlay = overlay(&entries, state);
     overlay.visible_anchor = SkiaRect::from_xywh(20.0, 20.0, 40.0, 32.0);
 
-    let hit = hit_test_dropdown_menu_overlay(
-        &[overlay],
-        Point::new(90.0, 36.0),
-        viewport(),
-        LayoutDirection::Ltr,
-    );
+    let hit = hit_test_dropdown_menu_overlay(&[overlay], Point::new(90.0, 36.0), viewport());
 
     assert_eq!(hit, Some(DropdownMenuOverlayHit::Dismiss { id: 42 }));
 }
@@ -99,11 +90,10 @@ fn disabled_entry_hit_preserves_path_and_kind() {
     let mut state = DropdownMenuState::default();
     state.open_at_first(&entries);
     let overlay = overlay(&entries, state);
-    let surfaces = overlay_surfaces(&overlay, viewport(), LayoutDirection::Ltr);
+    let surfaces = overlay_surfaces(&overlay, viewport());
     let row = row_rect(&surfaces[0], &entries, 0).unwrap();
 
-    let hit =
-        hit_test_dropdown_menu_overlay(&[overlay], row.center(), viewport(), LayoutDirection::Ltr);
+    let hit = hit_test_dropdown_menu_overlay(&[overlay], row.center(), viewport());
 
     assert_eq!(
         hit,
@@ -126,7 +116,6 @@ fn point_outside_surfaces_and_trigger_dismisses_menu() {
         &[overlay(&entries, state)],
         Point::new(480.0, 380.0),
         viewport(),
-        LayoutDirection::Ltr,
     );
 
     assert_eq!(hit, Some(DropdownMenuOverlayHit::Dismiss { id: 42 }));
@@ -140,14 +129,9 @@ fn long_list_surface_is_a_scroll_target() {
     let mut state = DropdownMenuState::default();
     state.open_at_first(&entries);
     let overlay = overlay(&entries, state);
-    let surface = &overlay_surfaces(&overlay, viewport(), LayoutDirection::Ltr)[0];
+    let surface = &overlay_surfaces(&overlay, viewport())[0];
 
-    let target = dropdown_menu_scroll_target_at(
-        &[overlay],
-        surface.rect.center(),
-        viewport(),
-        LayoutDirection::Ltr,
-    );
+    let target = dropdown_menu_scroll_target_at(&[overlay], surface.rect.center(), viewport());
 
     let target = target.unwrap();
     assert_eq!(target.id, 42);
@@ -162,7 +146,7 @@ fn raster_draw_changes_pixels_inside_menu_surface() {
     let mut state = DropdownMenuState::default();
     state.open_at_first(&entries);
     let overlay = overlay(&entries, state);
-    let menu_rect = overlay_surfaces(&overlay, viewport(), LayoutDirection::Ltr)[0].rect;
+    let menu_rect = overlay_surfaces(&overlay, viewport())[0].rect;
     let mut surface = surfaces::raster_n32_premul((500, 400)).unwrap();
     surface.canvas().clear(Color::RED);
     let mut fonts = HashMap::new();
@@ -175,13 +159,152 @@ fn raster_draw_changes_pixels_inside_menu_surface() {
         true,
         &mut fonts,
         &Theme::light(),
-        LayoutDirection::Ltr,
         &mut ImageRenderCache::default(),
         1.0,
     );
 
     let point = (menu_rect.left as i32 + 2, menu_rect.top as i32 + 2);
     assert_ne!(surface.peek_pixels().unwrap().get_color(point), Color::RED);
+}
+
+#[test]
+fn mixed_direction_dropdown_owners_share_popup_paint_hit_and_accessibility_bounds() {
+    use crate::accessibility::{AccessibilityInputs, build_accessibility_update_with_native};
+    use crate::layout::{build_taffy_tree_with_direction, compute_layout};
+    use crate::render::RichTextResources;
+    use std::{cell::RefCell, rc::Rc};
+    use taffy::prelude::{AlignItems, Size, Style};
+    use winit::dpi::PhysicalSize;
+
+    let dropdown = |id, direction| {
+        Widget::dropdown_menu(
+            "Actions",
+            vec![DropdownMenuEntry::submenu(
+                "More",
+                vec![DropdownMenuEntry::item("Leaf", ())],
+            )],
+            Style {
+                size: Size::from_lengths(100.0, 36.0),
+                ..Style::default()
+            },
+        )
+        .with_id(id)
+        .with_direction(direction)
+    };
+    let widget = Widget::Column {
+        children: vec![
+            dropdown(1, LayoutDirection::Rtl),
+            Widget::Spacer {
+                style: Style {
+                    size: Size::from_lengths(1.0, 96.0),
+                    ..Style::default()
+                },
+            },
+            dropdown(2, LayoutDirection::Ltr).with_direction(LayoutDirection::Rtl),
+        ],
+        style: Style {
+            size: Size::from_lengths(800.0, 280.0),
+            align_items: Some(AlignItems::Center),
+            ..Style::default()
+        },
+    };
+    let mut menu_state = DropdownMenuState::default();
+    menu_state.expand_submenu(vec![0], Some(0));
+    let states = HashMap::from([
+        (1, WidgetState::DropdownMenu(menu_state.clone())),
+        (2, WidgetState::DropdownMenu(menu_state)),
+    ]);
+    let mut taffy = TaffyTree::new();
+    let fonts = Rc::new(RefCell::new(cosmic_text::FontSystem::new()));
+    let root = build_taffy_tree_with_direction(
+        &mut taffy,
+        &widget,
+        fonts.clone(),
+        &states,
+        LayoutDirection::Ltr,
+    );
+    let viewport = (800.0, 280.0);
+    let mut cache = ImageRenderCache::default();
+    compute_layout(
+        &mut taffy,
+        root,
+        PhysicalSize::new(800, 280),
+        fonts,
+        cache.rich_text_renderer(),
+    );
+    let resources = RichTextResources::new(Some(cache.rich_text_renderer()));
+    let overlays = collect_open_dropdown_overlays_with_resources(
+        &widget, &taffy, root, &states, viewport, &resources,
+    );
+    let update = build_accessibility_update_with_native(
+        &taffy,
+        &widget,
+        root,
+        AccessibilityInputs {
+            input_states: &HashMap::new(),
+            widget_states: &states,
+            focused_widget_id: None,
+            viewport,
+            direction: LayoutDirection::Ltr,
+        },
+        None,
+        Some(resources.renderer()),
+    );
+    let mut raster = surfaces::raster_n32_premul((800, 280)).unwrap();
+    raster.canvas().clear(Color::MAGENTA);
+    draw_collected_overlays(
+        raster.canvas(),
+        &overlays,
+        viewport,
+        Point::new(-1.0, -1.0),
+        false,
+        &mut HashMap::new(),
+        &Theme::light(),
+        &mut cache,
+        1.0,
+    );
+    let pixels = raster.peek_pixels().unwrap();
+    for (id, direction) in [(1, LayoutDirection::Rtl), (2, LayoutDirection::Ltr)] {
+        let menu = overlays.iter().find(|menu| menu.id == id).unwrap();
+        let panels = overlay_surfaces(menu, viewport);
+        assert_eq!(panels.len(), 2);
+        let (root, child) = (panels[0].rect, panels[1].rect);
+        if direction == LayoutDirection::Rtl {
+            assert_eq!(root.right, menu.anchor.right);
+            assert!(child.center_x() < root.center_x());
+        } else {
+            assert_eq!(root.left, menu.anchor.left);
+            assert!(child.center_x() > root.center_x());
+        }
+        let leaf = row_rect(
+            &panels[1],
+            entries_at_level(&menu.entries, &[0]).unwrap(),
+            0,
+        )
+        .unwrap();
+        let point = leaf.center();
+        assert_ne!(
+            pixels.get_color((point.x as i32, point.y as i32)),
+            Color::MAGENTA
+        );
+        assert!(matches!(
+            hit_test_dropdown_menu_overlay(&overlays, point, viewport),
+            Some(DropdownMenuOverlayHit::Entry { id: hit_id, path, .. })
+                if hit_id == id && path == [0, 0]
+        ));
+        let leaf_id = crate::widget::resolve_dropdown_item_id(id, &[0, 0]);
+        let (_, leaf_node) = update.nodes.iter().find(|(id, _)| id.0 == leaf_id).unwrap();
+        let bounds = leaf_node.bounds().unwrap();
+        assert_eq!(bounds.x0, f64::from(leaf.left));
+        assert_eq!(bounds.x1, f64::from(leaf.right));
+        assert_eq!(
+            leaf_node.text_direction(),
+            Some(match direction {
+                LayoutDirection::Ltr => accesskit::TextDirection::LeftToRight,
+                LayoutDirection::Rtl => accesskit::TextDirection::RightToLeft,
+            })
+        );
+    }
 }
 
 #[test]
@@ -207,8 +330,9 @@ fn menu_popup_text_matches_shaped_reference_instead_of_missing_glyph_boxes() {
                         let viewport = (width, 120.0);
                         let mut state = DropdownMenuState::default();
                         state.open_at_index(None);
-                        let menu = overlay(&entries, state);
-                        let panels = overlay_surfaces(&menu, viewport, direction);
+                        let mut menu = overlay(&entries, state);
+                        menu.direction = direction;
+                        let panels = overlay_surfaces(&menu, viewport);
                         let row = row_rect(&panels[0], &entries, 0).unwrap();
                         let mut fonts = HashMap::from([(
                             ("sans-serif".to_owned(), theme.font_body.to_bits()),
@@ -233,7 +357,6 @@ fn menu_popup_text_matches_shaped_reference_instead_of_missing_glyph_boxes() {
                                 Point::new(-1.0, -1.0),
                                 &mut fonts,
                                 &theme,
-                                direction,
                                 Some(&panels),
                                 &mut cache,
                                 scale,
@@ -247,7 +370,6 @@ fn menu_popup_text_matches_shaped_reference_instead_of_missing_glyph_boxes() {
                                 false,
                                 &mut fonts,
                                 &theme,
-                                direction,
                                 &mut cache,
                                 scale,
                             );
@@ -396,8 +518,9 @@ fn menubar_popup_icons_and_selection_marks_use_separate_mirrored_columns_in_over
                         let viewport = (width, 120.0);
                         let mut state = DropdownMenuState::default();
                         state.open_at_index(None);
-                        let menu = overlay(&entries, state);
-                        let surfaces = overlay_surfaces(&menu, viewport, direction);
+                        let mut menu = overlay(&entries, state);
+                        menu.direction = direction;
+                        let surfaces = overlay_surfaces(&menu, viewport);
                         let row = row_rect(&surfaces[0], &entries, 0).unwrap();
                         let panel = surfaces[0].rect;
                         let mut output = surfaces::raster_n32_premul((
@@ -419,7 +542,6 @@ fn menubar_popup_icons_and_selection_marks_use_separate_mirrored_columns_in_over
                                 Point::new(-1.0, -1.0),
                                 &mut fonts,
                                 &theme,
-                                direction,
                                 Some(&surfaces),
                                 &mut cache,
                                 scale,
@@ -433,7 +555,6 @@ fn menubar_popup_icons_and_selection_marks_use_separate_mirrored_columns_in_over
                                 false,
                                 &mut fonts,
                                 &theme,
-                                direction,
                                 &mut cache,
                                 scale,
                             );
@@ -509,8 +630,9 @@ fn checkbox_and_radio_marks_survive_shared_menu_row_rendering() {
             ];
             let mut state = DropdownMenuState::default();
             state.open_at_index(None);
-            let menu = overlay(&entries, state);
-            let panel = &overlay_surfaces(&menu, viewport(), direction)[0];
+            let mut menu = overlay(&entries, state);
+            menu.direction = direction;
+            let panel = &overlay_surfaces(&menu, viewport())[0];
             let mut output = surfaces::raster_n32_premul((500, 400)).unwrap();
             draw_collected_overlays(
                 output.canvas(),
@@ -520,7 +642,6 @@ fn checkbox_and_radio_marks_survive_shared_menu_row_rendering() {
                 true,
                 &mut HashMap::new(),
                 &theme,
-                direction,
                 &mut ImageRenderCache::default(),
                 1.0,
             );
@@ -569,12 +690,7 @@ fn dropdown_entry_pixel(active: bool, shows_interaction_effects: bool) -> Color 
     let mut state = DropdownMenuState::default();
     state.open_at_index(active.then_some(0));
     let overlay = overlay(&entries, state);
-    let row = row_rect(
-        &overlay_surfaces(&overlay, viewport(), LayoutDirection::Ltr)[0],
-        &entries,
-        0,
-    )
-    .unwrap();
+    let row = row_rect(&overlay_surfaces(&overlay, viewport())[0], &entries, 0).unwrap();
     let mut surface = surfaces::raster_n32_premul((500, 400)).unwrap();
     draw_collected_overlays(
         surface.canvas(),
@@ -584,7 +700,6 @@ fn dropdown_entry_pixel(active: bool, shows_interaction_effects: bool) -> Color 
         shows_interaction_effects,
         &mut HashMap::new(),
         &Theme::light(),
-        LayoutDirection::Ltr,
         &mut ImageRenderCache::default(),
         1.0,
     );

@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 
 use winit::keyboard::{Key, NamedKey};
 
-use super::RutterRunner;
+use super::{RutterRunner, inline_arrow_forward};
 use crate::CounterConfig;
 use crate::app::AppLogic;
 use crate::engine::CounterRuntime;
+use crate::i18n::LayoutDirection;
 
 mod number;
 use number::CounterNumber;
@@ -191,6 +192,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     pub(super) fn adjust_focused_counter_key(&mut self, id: u64, key: &Key) -> bool {
+        let Some(action) = counter_key_action(key, self.engine.control_direction(id)) else {
+            return false;
+        };
         match self
             .engine
             .runtime_caches
@@ -198,24 +202,23 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             .get(&id)
             .map(|entry| entry.config.clone())
         {
-            Some(CounterConfig::Integer(counter)) => self.adjust_counter_key(counter.into(), key),
-            Some(CounterConfig::Float(counter)) => self.adjust_counter_key(counter.into(), key),
+            Some(CounterConfig::Integer(counter)) => self.adjust_counter(counter.into(), action),
+            Some(CounterConfig::Float(counter)) => self.adjust_counter(counter.into(), action),
             Some(CounterConfig::IntegerWith(counter)) => {
-                self.adjust_counter_key(counter.into(), key)
+                self.adjust_counter(counter.into(), action)
             }
-            Some(CounterConfig::FloatWith(counter)) => self.adjust_counter_key(counter.into(), key),
+            Some(CounterConfig::FloatWith(counter)) => self.adjust_counter(counter.into(), action),
             None => false,
         }
     }
 
-    fn adjust_counter_key<T: CounterNumber>(
+    fn adjust_counter<T: CounterNumber>(
         &mut self,
         counter: CounterRuntime<A::Message, T>,
-        key: &Key,
+        action: CounterKeyAction,
     ) -> bool {
-        let Some(value) =
-            counter_value_for_key(counter.value, counter.min, counter.max, counter.step, key)
-        else {
+        let range = CounterValueRange::from_counter(&counter);
+        let Some(value) = counter_value_for_action(range, action) else {
             return false;
         };
         self.apply_counter_value(counter.on_change, value);
@@ -370,17 +373,20 @@ enum CounterKeyAction {
     PageIncrement,
 }
 
-fn counter_value_for_key<T: CounterNumber>(
-    value: T,
-    min: T,
-    max: T,
-    step: T,
-    key: &Key,
+fn counter_value_for_action<T: CounterNumber>(
+    range: CounterValueRange<T>,
+    action: CounterKeyAction,
 ) -> Option<T> {
+    let CounterValueRange {
+        value,
+        min,
+        max,
+        step,
+    } = range;
     if !T::valid_range(value, min, max, step) {
         return None;
     }
-    match counter_key_action(key)? {
+    match action {
         CounterKeyAction::Decrement => counter_adjusted_value(value, min, max, step, false),
         CounterKeyAction::Increment => counter_adjusted_value(value, min, max, step, true),
         CounterKeyAction::Minimum => (value != min).then_some(min),
@@ -394,22 +400,41 @@ fn counter_value_for_key<T: CounterNumber>(
     }
 }
 
-fn counter_key_action(key: &Key) -> Option<CounterKeyAction> {
+fn counter_key_action(key: &Key, direction: LayoutDirection) -> Option<CounterKeyAction> {
     match key {
         Key::Character(value) if value == "-" => Some(CounterKeyAction::Decrement),
         Key::Character(value) if value == "+" => Some(CounterKeyAction::Increment),
-        Key::Named(NamedKey::ArrowLeft) | Key::Named(NamedKey::ArrowDown) => {
-            Some(CounterKeyAction::Decrement)
-        }
-        Key::Named(NamedKey::ArrowRight) | Key::Named(NamedKey::ArrowUp) => {
-            Some(CounterKeyAction::Increment)
-        }
+        Key::Named(NamedKey::ArrowDown) => Some(CounterKeyAction::Decrement),
+        Key::Named(NamedKey::ArrowUp) => Some(CounterKeyAction::Increment),
         Key::Named(NamedKey::Home) => Some(CounterKeyAction::Minimum),
         Key::Named(NamedKey::End) => Some(CounterKeyAction::Maximum),
         Key::Named(NamedKey::PageDown) => Some(CounterKeyAction::PageDecrement),
         Key::Named(NamedKey::PageUp) => Some(CounterKeyAction::PageIncrement),
-        _ => None,
+        _ => inline_arrow_forward(key, direction).map(|forward| {
+            if forward {
+                CounterKeyAction::Increment
+            } else {
+                CounterKeyAction::Decrement
+            }
+        }),
     }
+}
+
+#[cfg(test)]
+fn counter_value_for_key<T: CounterNumber>(
+    value: T,
+    min: T,
+    max: T,
+    step: T,
+    key: &Key,
+) -> Option<T> {
+    let range = CounterValueRange {
+        value,
+        min,
+        max,
+        step,
+    };
+    counter_value_for_action(range, counter_key_action(key, LayoutDirection::Ltr)?)
 }
 
 #[cfg(test)]

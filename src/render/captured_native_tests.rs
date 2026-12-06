@@ -289,6 +289,34 @@ fn captured_native_slider_validation_matches_legacy_for_finite_ranges_and_invali
 }
 
 #[test]
+fn slider_thumb_and_filled_track_follow_inline_direction() {
+    let theme = Theme::light();
+    for (direction, thumb, filled, unfilled) in [
+        (LayoutDirection::Ltr, 48, 28, 132),
+        (LayoutDirection::Rtl, 112, 132, 28),
+    ] {
+        let mut surface = surfaces::raster_n32_premul((160, 40)).unwrap();
+        surface.canvas().clear(theme.surface);
+        draw_slider(SliderRenderInput {
+            canvas: surface.canvas(),
+            value: 25.0,
+            min: 0.0,
+            max: 100.0,
+            direction,
+            is_focused: false,
+            size: (160.0, 40.0),
+            mouse: Point::new(-1.0, -1.0),
+            is_dragging: false,
+            theme: &theme,
+        });
+        let pixels = surface.peek_pixels().unwrap();
+        assert_eq!(pixels.get_color((thumb, 15)), theme.primary);
+        assert_eq!(pixels.get_color((filled, 20)), theme.primary);
+        assert_ne!(pixels.get_color((unfilled, 20)), theme.primary);
+    }
+}
+
+#[test]
 fn captured_native_lookups_follow_auto_paths_wrappers_disabled_and_open_popovers() {
     for open in [false, true] {
         let anchor = field(true, 1);
@@ -346,8 +374,16 @@ fn captured_choices_preserve_accessibility_roles_state_labels_bounds_and_disable
             let mut expected_summary = None;
             for captured in [false, true] {
                 let widget = field(captured, kind).enabled(!disabled);
+                let (widget, direction) = if kind == 7 {
+                    (
+                        widget.with_direction(LayoutDirection::Rtl),
+                        LayoutDirection::Ltr,
+                    )
+                } else {
+                    (widget, LayoutDirection::Rtl)
+                };
                 let mut tree = TaffyTree::new();
-                let root = build_layout_tree(&mut tree, &widget, LayoutDirection::Rtl);
+                let root = build_layout_tree(&mut tree, &widget, direction);
                 compute_layout_with_renderer(
                     &mut tree,
                     root,
@@ -363,7 +399,7 @@ fn captured_choices_preserve_accessibility_roles_state_labels_bounds_and_disable
                         widget_states: &HashMap::new(),
                         focused_widget_id: None,
                         viewport: (320.0, 96.0),
-                        direction: LayoutDirection::Rtl,
+                        direction,
                     },
                 );
                 let role = match kind {
@@ -398,11 +434,34 @@ fn captured_choices_preserve_accessibility_roles_state_labels_bounds_and_disable
                         assert_eq!(tab.supports_action(Action::Focus), !disabled);
                         assert_eq!(tab.supports_action(Action::Click), !disabled);
                         let tab_bounds = tab.bounds().unwrap();
+                        let physical_index = 1 - index;
                         assert!(
-                            (tab_bounds.x0 - bounds.x0 - index as f64 * tab_width).abs() <= 1.0
+                            (tab_bounds.x0 - bounds.x0 - physical_index as f64 * tab_width).abs()
+                                <= 1.0
                         );
                         assert!((tab_bounds.x1 - tab_bounds.x0 - tab_width).abs() <= 1.0);
                         assert_eq!((tab_bounds.y0, tab_bounds.y1), (bounds.y0, bounds.y1));
+                        let point = Point::new(
+                            ((tab_bounds.x0 + tab_bounds.x1) / 2.0) as f32,
+                            ((tab_bounds.y0 + tab_bounds.y1) / 2.0) as f32,
+                        );
+                        let hit = hit_test::hit_test(
+                            &widget,
+                            &tree,
+                            root,
+                            point,
+                            Point::default(),
+                            &HashMap::new(),
+                        );
+                        if disabled {
+                            assert!(hit.is_none());
+                        } else {
+                            assert!(matches!(
+                                hit,
+                                Some(hit_test::HitResult::TabPress { focus_id, index: hit_index, .. })
+                                    if focus_id == tab_id.0 && hit_index == index
+                            ));
+                        }
                     }
                 }
                 if kind < 6 {

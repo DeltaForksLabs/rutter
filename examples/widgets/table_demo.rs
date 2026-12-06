@@ -14,7 +14,7 @@ use rutter::{
 use taffy::prelude::*;
 
 use super::{
-    layout::responsive_width,
+    layout::{disabled_checkbox, responsive_width},
     theme_selector::{ExampleTheme, example_theme_selector},
 };
 
@@ -34,6 +34,7 @@ pub struct TableDemoState {
     rows: Vec<PersonRow>,
     selected_rows: Vec<TableRowKey>,
     sort: Option<TableSort>,
+    disabled: bool,
 }
 
 impl Default for TableDemoState {
@@ -43,6 +44,7 @@ impl Default for TableDemoState {
             rows: example_rows(),
             selected_rows: Vec::new(),
             sort: None,
+            disabled: false,
         }
     }
 }
@@ -50,6 +52,7 @@ impl Default for TableDemoState {
 #[derive(Debug, Clone)]
 pub enum Msg {
     ThemeSelected(ExampleTheme),
+    SetDisabled(bool),
     RowsSelected(Vec<TableRowKey>),
     SortRequested(TableSort),
 }
@@ -79,8 +82,10 @@ impl AppLogic for TableDemo {
                 children: vec![
                     example_theme_selector(state.theme, Msg::ThemeSelected),
                     description(),
+                    disabled_checkbox("Disable table", state.disabled, Msg::SetDisabled),
                     Widget::table_with_options(table_model(&state.rows), options, table_style())
-                        .with_id(330),
+                        .with_id(330)
+                        .enabled(!state.disabled),
                 ],
             },
         )
@@ -89,6 +94,7 @@ impl AppLogic for TableDemo {
     fn update(state: &mut TableDemoState, message: Msg, _: &mut Clipboard) {
         match message {
             Msg::ThemeSelected(theme) => state.theme = theme,
+            Msg::SetDisabled(disabled) => state.disabled = disabled,
             Msg::RowsSelected(rows) => state.selected_rows = rows,
             Msg::SortRequested(sort) => {
                 state.sort = Some(sort);

@@ -273,7 +273,12 @@ fn keyed_multi_scrollbar_drag_uses_painted_thumb_in_short_viewports() {
                 ElementState::Pressed,
             );
             assert_eq!(
-                runner.scroll_drag.as_ref().unwrap().grid_thumb_extent,
+                runner
+                    .engine
+                    .scroll_drag
+                    .as_ref()
+                    .unwrap()
+                    .grid_thumb_extent,
                 Some(thumb)
             );
             event(
@@ -295,7 +300,7 @@ fn keyed_multi_scrollbar_drag_uses_painted_thumb_in_short_viewports() {
                 assert!(offset > 0.0);
             }
             pointer(&mut runner, 316.0, 1.0, ElementState::Released);
-            assert!(runner.scroll_drag.is_none());
+            assert!(runner.engine.scroll_drag.is_none());
         }
     }
 }

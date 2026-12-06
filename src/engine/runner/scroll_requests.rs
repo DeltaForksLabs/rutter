@@ -33,7 +33,10 @@ fn task63_thumb_drag_is_logical_at_each_scale_and_preserves_outer_offset() {
         publish(&mut runner);
         scroll(&mut runner, 10, 150.0);
         click(&mut runner, 170.0 * scale, 15.0 * scale);
-        assert_eq!(runner.scroll_drag.as_ref().map(|drag| drag.id), Some(11));
+        assert_eq!(
+            runner.engine.scroll_drag.as_ref().map(|drag| drag.id),
+            Some(11)
+        );
         let state = runner.engine.widget_states[&11].as_scroll().unwrap();
         let travel = state.viewport_h - (state.viewport_h * state.thumb_ratio()).max(20.0);
         let expected = 10.0 / travel * (state.content_height - state.viewport_h);
@@ -121,10 +124,13 @@ fn task63_clipped_inner_track_is_ignored_and_outer_track_is_not_translated() {
     });
     // The inner track starts below the outer viewport, even though it exists in layout.
     click(&mut runner, 170.0, 85.0);
-    assert!(runner.scroll_drag.is_none());
+    assert!(runner.engine.scroll_drag.is_none());
     scroll(&mut runner, 10, 150.0);
     click(&mut runner, 190.0, 85.0);
-    assert_eq!(runner.scroll_drag.as_ref().map(|drag| drag.id), Some(10));
+    assert_eq!(
+        runner.engine.scroll_drag.as_ref().map(|drag| drag.id),
+        Some(10)
+    );
     assert_eq!(offset(&runner, 11), 0.0);
 }
 
@@ -139,7 +145,10 @@ fn task63_virtual_collection_track_jump_and_drag_apply_both_ancestor_offsets() {
         scroll(&mut runner, 10, 150.0);
         scroll(&mut runner, 11, 60.0);
         click(&mut runner, 150.0, 90.0);
-        assert_eq!(runner.scroll_drag.as_ref().map(|drag| drag.id), Some(13));
+        assert_eq!(
+            runner.engine.scroll_drag.as_ref().map(|drag| drag.id),
+            Some(13)
+        );
         let offset = |runner: &RutterRunner<ScrollApp>| {
             let state = &runner.engine.widget_states[&13];
             if collection == 1 {
@@ -188,7 +197,7 @@ fn task63_popup_button_over_underlying_track_does_not_begin_document_drag() {
     });
     scroll(&mut runner, 10, 180.0);
     click(&mut runner, 190.0, 60.0);
-    assert!(runner.scroll_drag.is_none());
+    assert!(runner.engine.scroll_drag.is_none());
     assert_eq!(runner.engine.app_state.messages, vec![4]);
     assert_eq!(offset(&runner, 10), 180.0);
 }

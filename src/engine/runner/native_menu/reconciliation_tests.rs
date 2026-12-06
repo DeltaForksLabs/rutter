@@ -27,6 +27,7 @@ struct MenuApp;
 
 struct MenuModel {
     context: bool,
+    rtl_owner: Option<u64>,
     owners: Vec<u64>,
     entries: HashMap<u64, Vec<ContextMenuEntry<'static, u64>>>,
     fallback: Vec<ContextMenuEntry<'static, u64>>,
@@ -59,6 +60,7 @@ impl AppLogic for MenuApp {
     fn new(_: &mut FontSystem) -> MenuModel {
         MenuModel {
             context: true,
+            rtl_owner: None,
             owners: vec![7, 8],
             entries: (7..=9)
                 .map(|id| (id, vec![ContextMenuEntry::item("Run", id)]))
@@ -92,7 +94,7 @@ impl AppLogic for MenuApp {
                 if state.incompatible && id == 7 {
                     return Widget::spinner(owner_style(state.owner_width)).with_id(id);
                 }
-                if state.context {
+                let widget = if state.context {
                     Widget::context_menu(
                         Widget::Spacer {
                             style: owner_style(state.owner_width),
@@ -111,6 +113,11 @@ impl AppLogic for MenuApp {
                         owner_style(state.owner_width),
                     )
                     .with_id(id)
+                };
+                if state.rtl_owner == Some(id) {
+                    widget.with_direction(crate::LayoutDirection::Rtl)
+                } else {
+                    widget
                 }
             })
             .collect();
@@ -144,6 +151,66 @@ struct OpenMenu {
     runner: RutterRunner<MenuApp>,
     frames: Rc<Cell<usize>>,
     drops: Rc<Cell<usize>>,
+}
+
+#[test]
+fn native_menu_requests_follow_local_rtl_and_context_arrows_follow_the_owner() {
+    use winit::keyboard::{Key, NamedKey};
+
+    for context in [false, true] {
+        let mut fixture = pending_menu(context, 1.0);
+        let runner = &mut fixture.runner;
+        runner.engine.app_state.rtl_owner = Some(7);
+        runner.engine.app_state.entries.insert(
+            7,
+            vec![ContextMenuEntry::submenu(
+                "More",
+                vec![ContextMenuEntry::item("Leaf", 42)],
+            )],
+        );
+        runner.engine.layout_dirty = true;
+        runner.reconcile_native_menu_model().unwrap();
+
+        let expected_right = if context {
+            runner.engine.open_context_menu(7, Point::new(500.0, 60.0));
+            runner.reconcile_native_menu_model().unwrap();
+            runner.handle_context_menu_key(&Key::Named(NamedKey::ArrowRight));
+            assert!(
+                runner
+                    .dropdown_state_mut(7)
+                    .unwrap()
+                    .open_submenu_path()
+                    .is_empty()
+            );
+            runner.handle_context_menu_key(&Key::Named(NamedKey::ArrowLeft));
+            assert_eq!(
+                runner.dropdown_state_mut(7).unwrap().open_submenu_path(),
+                [0]
+            );
+            runner.reconcile_native_menu_model().unwrap();
+            500.0
+        } else {
+            let view = MenuApp::view(&mut runner.engine.app_state);
+            collect_open_dropdown_overlays(
+                &view,
+                &runner.engine.taffy,
+                runner.engine.last_root_node,
+                &runner.engine.widget_states,
+                (800.0, 500.0),
+                &crate::render::RichTextResources::new(None),
+            )[0]
+            .anchor
+            .right
+        };
+        let NativeMenuRequest::Menu(_, surfaces) = runner.requested_native_menu().unwrap() else {
+            panic!("owner must still request a native menu after the direction change");
+        };
+        assert_eq!(surfaces[0].rect.right, expected_right);
+        if context {
+            assert_eq!(surfaces.len(), 2);
+            assert!(surfaces[1].rect.center_x() < surfaces[0].rect.center_x());
+        }
+    }
 }
 
 fn open_menu(context: bool, scale: f64) -> OpenMenu {

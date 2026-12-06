@@ -7,6 +7,7 @@ use accesskit::{
 use skia_safe::Rect as SkiaRect;
 
 use super::{AccessibilityBuilder, LayoutFrame, access_node_id, access_rect};
+use crate::i18n::LayoutDirection;
 use crate::widget::Widget;
 use crate::widgets::dropdown_menu::{
     DropdownMenuEntry, DropdownMenuEntryKind, DropdownMenuState, DropdownMenuSurface,
@@ -79,18 +80,18 @@ fn menu_surfaces<Msg>(
     {
         return surfaces.clone();
     }
-    let anchor = builder
+    let (anchor, direction) = builder
         .dropdown_geometries
         .get(&id)
-        .map(|geometry| geometry.anchor)
-        .unwrap_or_else(|| skia_rect(frame.rect));
+        .map(|geometry| (geometry.anchor, geometry.direction))
+        .unwrap_or_else(|| (skia_rect(frame.rect), builder.inputs.direction));
     let viewport = SkiaRect::from_xywh(
         0.0,
         0.0,
         builder.inputs.viewport.0,
         builder.inputs.viewport.1,
     );
-    build_open_menu_surfaces(anchor, entries, state, viewport, builder.inputs.direction)
+    build_open_menu_surfaces(anchor, entries, state, viewport, direction)
 }
 
 fn trigger_bounds(builder: &AccessibilityBuilder<'_, '_>, id: u64, fallback: Rect) -> Rect {
@@ -100,6 +101,15 @@ fn trigger_bounds(builder: &AccessibilityBuilder<'_, '_>, id: u64, fallback: Rec
         .map(|geometry| geometry.visible_anchor)
         .map(access_rect)
         .unwrap_or(fallback)
+}
+
+fn set_menu_text_direction(builder: &AccessibilityBuilder<'_, '_>, raw_id: u64, node: &mut Node) {
+    if let Some(geometry) = builder.dropdown_geometries.get(&raw_id) {
+        node.set_text_direction(match geometry.direction {
+            LayoutDirection::Ltr => accesskit::TextDirection::LeftToRight,
+            LayoutDirection::Rtl => accesskit::TextDirection::RightToLeft,
+        });
+    }
 }
 
 fn open_root_menu<Msg>(
@@ -128,6 +138,7 @@ fn push_trigger(
     let mut node = Node::new(Role::Button);
     node.set_bounds(bounds);
     node.set_label(label);
+    set_menu_text_direction(builder, raw_id, &mut node);
     node.set_has_popup(HasPopup::Menu);
     node.set_expanded(state.is_open());
     node.add_action(Action::Focus);
@@ -167,6 +178,7 @@ fn collect_level<Msg>(
     let mut node = Node::new(Role::Menu);
     node.set_bounds(access_rect(surface.rect));
     node.set_label(label);
+    set_menu_text_direction(builder, raw_id, &mut node);
     node.set_orientation(AccessOrientation::Vertical);
     node.set_children(children);
     builder.nodes.push((id, node));
@@ -235,6 +247,7 @@ fn collect_items<Msg>(
             }
             let mut group = Node::new(Role::Group);
             group.set_label(label);
+            set_menu_text_direction(builder, raw_id, &mut group);
             if let Some(bounds) = members
                 .iter()
                 .filter_map(|member| {
@@ -290,6 +303,7 @@ fn collect_item<Msg>(
     let path = appended_path(&surface.level_path, index);
     let id = access_node_id(crate::widget::resolve_dropdown_item_id(raw_id, &path));
     let mut node = menu_item_node(entry, role, access_rect(bounds));
+    set_menu_text_direction(builder, raw_id, &mut node);
     apply_submenu_expansion(&mut node, entry, state, &path);
     if let Some(submenu_id) =
         collect_submenu(builder, raw_id, root_entries, entry, state, surfaces, &path)

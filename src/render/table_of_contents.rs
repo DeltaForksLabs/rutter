@@ -63,6 +63,7 @@ fn draw_navigation_header<Msg>(
     draw_accordion_header(AccordionHeaderRenderInput {
         canvas: input.canvas,
         title,
+        direction: super::node_layout_direction(input.taffy, input.table_node),
         expanded,
         is_focused: input.shows_interaction_effects && focus_id == input.focused_id,
         size: (rect.width(), rect.height()),

@@ -128,6 +128,31 @@ pub(super) fn section<'a, Message>(children: Vec<Widget<'a, Message>>) -> Widget
     }
 }
 
+/// Place this control outside the subtree it disables so it can always restore it.
+pub(super) fn disabled_checkbox<'a, Message>(
+    label: &'a str,
+    disabled: bool,
+    on_change: fn(bool) -> Message,
+) -> Widget<'a, Message> {
+    Widget::Column {
+        children: vec![Widget::Checkbox {
+            checked: disabled,
+            on_change,
+            label,
+            style: responsive_width(240.0, Dimension::length(36.0)),
+        }],
+        style: Style {
+            // The checkbox paints its focus ring outside the control body.
+            padding: Rect {
+                left: LengthPercentage::length(spacing::SM),
+                right: LengthPercentage::length(spacing::SM),
+                ..Rect::zero()
+            },
+            ..responsive_width(240.0, Dimension::auto())
+        },
+    }
+}
+
 /// Flow rows must leave space between wrapped lines as well as columns.
 pub(super) fn flow() -> Style {
     Style {

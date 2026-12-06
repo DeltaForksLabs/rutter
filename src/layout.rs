@@ -114,6 +114,7 @@ pub enum RutterContext {
 #[derive(Debug, Clone, PartialEq)]
 struct LayoutBlueprint {
     key: Option<u64>,
+    direction_override: Option<LayoutDirection>,
     style: Style,
     context: RutterContext,
     children: Vec<LayoutBlueprint>,
@@ -123,6 +124,7 @@ impl LayoutBlueprint {
     fn leaf(key: Option<u64>, style: Style) -> Self {
         Self {
             key,
+            direction_override: None,
             style,
             context: RutterContext::None,
             children: Vec::new(),
@@ -132,6 +134,7 @@ impl LayoutBlueprint {
     fn leaf_with_context(key: Option<u64>, style: Style, context: RutterContext) -> Self {
         Self {
             key,
+            direction_override: None,
             style,
             context,
             children: Vec::new(),
@@ -141,6 +144,7 @@ impl LayoutBlueprint {
     fn with_children(key: Option<u64>, style: Style, children: Vec<Self>) -> Self {
         Self {
             key,
+            direction_override: None,
             style,
             context: RutterContext::None,
             children,
@@ -162,6 +166,7 @@ impl LayoutBlueprint {
     }
 
     fn apply_direction(&mut self, direction: LayoutDirection) {
+        let direction = self.direction_override.unwrap_or(direction);
         self.style.direction = direction.into();
         for child in &mut self.children {
             child.apply_direction(direction);
@@ -171,6 +176,13 @@ impl LayoutBlueprint {
     fn from_widget_with_path<'a, Msg>(widget: &Widget<'a, Msg>, path: &mut Vec<usize>) -> Self {
         match widget {
             Widget::Disabled { child } => Self::from_widget_with_path(child, path),
+            Widget::DirectionProvider { direction, child } => {
+                let mut blueprint = Self::from_widget_with_path(child, path);
+                // Transparent nested providers can share a single layout node.
+                // The innermost provider owns that node.
+                blueprint.direction_override.get_or_insert(*direction);
+                blueprint
+            }
             Widget::Column { children, style } => {
                 let style = Style {
                     flex_direction: FlexDirection::Column,

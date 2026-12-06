@@ -59,12 +59,10 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         validate_runtime_reconstruction(self.engine.widget_id_snapshot.as_ref(), &widget)?;
         let resolved = match kind {
             NativeMenuKind::Context(id) => {
-                let mut menus = Vec::new();
-                collect_open_context_menus(
+                let menus = collect_open_context_menus(
                     &widget,
                     &self.engine.widget_states,
-                    &mut Vec::new(),
-                    &mut menus,
+                    A::locale().direction(),
                 );
                 menus.iter().find(|menu| menu.id == id).map(|menu| {
                     resolve_native_menu_surfaces(

@@ -369,7 +369,7 @@ fn grid_sections_keyed_scrollbar_raster_hit_and_drag_share_clamped_thumb_bounds(
             let (top, bottom) = painted_grid_thumb(&mut r, &mut fonts, &crate::Theme::light(), 1.0);
             let press_y = (top + bottom) / 2.0;
             pointer(&mut r, 294.0, press_y as f64, ElementState::Pressed);
-            assert!(r.scroll_drag.is_some());
+            assert!(r.engine.scroll_drag.is_some());
             assert_eq!(
                 r.engine.widget_states[&COLLECTION]
                     .as_vgrid()
@@ -406,7 +406,7 @@ fn grid_sections_keyed_scrollbar_raster_hit_and_drag_share_clamped_thumb_bounds(
                 (press_y + 10.0) as f64,
                 ElementState::Released,
             );
-            assert!(r.scroll_drag.is_none());
+            assert!(r.engine.scroll_drag.is_none());
         }
     }
 }
@@ -498,7 +498,7 @@ fn grid_sections_runner_navigates_scrolls_reflows_and_refreshes_keyed_callbacks(
         (thumb_y + thumb_h / 2.0) as f64,
         ElementState::Pressed,
     );
-    assert!(r.scroll_drag.is_some());
+    assert!(r.engine.scroll_drag.is_some());
     event(
         &mut r,
         WindowEvent::PointerMoved {

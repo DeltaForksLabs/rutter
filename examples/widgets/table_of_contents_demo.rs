@@ -107,13 +107,14 @@ mod article {
 }
 
 use super::{
-    layout::responsive_width,
+    layout::{disabled_checkbox, responsive_width},
     theme_selector::{ExampleTheme, example_theme_selector},
 };
 
 pub struct TableOfContentsDemoState {
     pub theme: ExampleTheme,
     pub contents_expanded: bool,
+    disabled: bool,
 }
 
 impl Default for TableOfContentsDemoState {
@@ -121,6 +122,7 @@ impl Default for TableOfContentsDemoState {
         Self {
             theme: ExampleTheme::default(),
             contents_expanded: true,
+            disabled: false,
         }
     }
 }
@@ -128,6 +130,7 @@ impl Default for TableOfContentsDemoState {
 #[derive(Debug, Clone)]
 pub enum Msg {
     ThemeChanged(ExampleTheme),
+    SetDisabled(bool),
     ToggleContents,
 }
 
@@ -156,6 +159,7 @@ impl AppLogic for TableOfContentsDemo {
                     color: None,
                     size: 14.0,
                 },
+                disabled_checkbox("Disable table of contents", state.disabled, Msg::SetDisabled),
                 Widget::table_of_contents_with_options(
                     "Nesta página",
                     documentation(),
@@ -164,7 +168,8 @@ impl AppLogic for TableOfContentsDemo {
                         .expect("table of contents demo uses 2 columns, expected columns > 0")
                         .with_accordion_state(state.contents_expanded, Msg::ToggleContents),
                 )
-                .with_id(320),
+                .with_id(320)
+                .enabled(!state.disabled),
             ],
             },
         );
@@ -186,6 +191,7 @@ impl AppLogic for TableOfContentsDemo {
     fn update(state: &mut TableOfContentsDemoState, message: Msg, _: &mut Clipboard) {
         match message {
             Msg::ThemeChanged(theme) => state.theme = theme,
+            Msg::SetDisabled(disabled) => state.disabled = disabled,
             Msg::ToggleContents => state.contents_expanded = !state.contents_expanded,
         }
     }
@@ -418,10 +424,16 @@ mod article_tests {
                     let page_document = tree.children(page_viewport).unwrap()[0];
                     let page_nodes = tree.children(page_document).unwrap();
                     let header = tree.layout(page_nodes[0]).unwrap();
-                    let table_node = page_nodes[1];
+                    let toggle = tree.layout(page_nodes[1]).unwrap();
+                    let table_node = page_nodes[2];
                     let table = tree.layout(table_node).unwrap();
                     assert!(
-                        (table.location.y - header.location.y - header.size.height - spacing::XL)
+                        (toggle.location.y - header.location.y - header.size.height - spacing::XL)
+                            .abs()
+                            <= 1.0
+                    );
+                    assert!(
+                        (table.location.y - toggle.location.y - toggle.size.height - spacing::XL)
                             .abs()
                             <= 1.0
                     );

@@ -80,6 +80,7 @@ pub(crate) struct AccessibilityInputs<'a> {
 struct DropdownAccessibilityGeometry {
     anchor: skia_safe::Rect,
     visible_anchor: skia_safe::Rect,
+    direction: LayoutDirection,
 }
 
 #[cfg(test)]
@@ -122,6 +123,7 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
                 DropdownAccessibilityGeometry {
                     anchor: trigger.anchor,
                     visible_anchor: trigger.visible_anchor,
+                    direction: trigger.direction,
                 },
             )
         })
@@ -250,6 +252,11 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         abs: Point,
         path: &mut Vec<usize>,
     ) -> Vec<NodeId> {
+        let widget = widget.without_direction_provider();
+        let inherited_direction = self.inputs.direction;
+        if let Some(node) = node {
+            self.inputs.direction = crate::render::node_layout_direction(self.taffy, node);
+        }
         let previous_clip = self.grid_header_clip;
         let previous_offset = self.grid_header_offset;
         let node_start = self.nodes.len();
@@ -289,6 +296,7 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
                 for (_, node) in &mut self.nodes[start..] {
                     node.set_disabled();
                     node.clear_actions();
+                    node.clear_active_descendant();
                 }
                 children
             }
@@ -430,6 +438,7 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
                 }
             }
         }
+        self.inputs.direction = inherited_direction;
         self.grid_header_clip = previous_clip;
         self.grid_header_offset = previous_offset;
         children
@@ -1053,7 +1062,7 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         let Some(item) = items.build_item(index) else {
             return (Vec::new(), false);
         };
-        let disabled = matches!(item, Widget::Disabled { .. });
+        let disabled = item.is_disabled();
         let mut item_taffy = TaffyTree::new();
         let root = build_layout_tree(&mut item_taffy, &item, self.inputs.direction);
         compute_layout_with_renderer(
@@ -1209,6 +1218,10 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
     ) -> Node {
         let mut node = Node::new(role);
         node.set_bounds(rect);
+        node.set_text_direction(match self.inputs.direction {
+            LayoutDirection::Ltr => accesskit::TextDirection::LeftToRight,
+            LayoutDirection::Rtl => accesskit::TextDirection::RightToLeft,
+        });
         set_widget_label(&mut node, widget, path, self.inputs.input_states);
         node
     }

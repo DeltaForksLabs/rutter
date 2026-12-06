@@ -118,7 +118,7 @@ fn click(runner: &mut RutterRunner<Showcase>, point: Point) {
     settle(runner);
     assert!(!runner.mouse_down);
     assert!(runner.virtual_multi_pointer_capture.is_none());
-    assert!(runner.scroll_drag.is_none());
+    assert!(runner.engine.scroll_drag.is_none());
 }
 
 fn reach_grid(runner: &mut RutterRunner<Showcase>, id: u64) -> Point {
@@ -231,6 +231,60 @@ fn actual_vgrid_explorer_mouse_and_keyboard_selection_remain_independent() {
     assert_eq!(runner.engine.app_state.demo.selected_files.len(), 120);
 }
 
+fn focus_preceding_toggle(runner: &mut RutterRunner<Showcase>) -> u64 {
+    runner.engine.modifiers = winit::keyboard::ModifiersState::SHIFT.into();
+    key(runner, Key::Named(NamedKey::Tab));
+    runner.engine.modifiers = winit::keyboard::ModifiersState::empty().into();
+    runner.engine.focused_widget_id.expect("toggle has focus")
+}
+
+#[test]
+fn actual_vgrid_toggle_blocks_selection_and_keeps_the_grid_reenableable() {
+    let mut runner = runner(320, 420, 1.5, true);
+    let point = reach_grid(&mut runner, 70);
+    click(&mut runner, point);
+    let selected = runner.engine.app_state.demo.selected.clone();
+    assert!(!selected.is_empty());
+
+    let toggle = focus_preceding_toggle(&mut runner);
+    key(&mut runner, Key::Character(" ".into()));
+    assert!(!runner.engine.runtime_caches.focus_order.contains(&70));
+    assert!(runner.engine.runtime_caches.focus_order.contains(&71));
+    assert_eq!(runner.engine.focused_widget_id, Some(toggle));
+    let messages = runner.engine.app_state.messages;
+    click(&mut runner, point);
+    assert_eq!(runner.engine.app_state.messages, messages);
+    assert_eq!(runner.engine.app_state.demo.selected, selected);
+
+    runner.focus_widget(Some(toggle));
+    key(&mut runner, Key::Character(" ".into()));
+    let point = reach_grid(&mut runner, 70);
+    click(&mut runner, point);
+    assert_eq!(runner.engine.focused_widget_id, Some(70));
+}
+
+#[test]
+fn actual_vgrid_first_folder_toggle_excludes_only_that_item_from_select_all() {
+    let mut runner = runner(800, 720, 1.0, false);
+    let point = reach_grid(&mut runner, 71);
+    click(&mut runner, point);
+    focus_preceding_toggle(&mut runner);
+    key(&mut runner, Key::Character(" ".into()));
+    key(&mut runner, Key::Named(NamedKey::Tab));
+    assert_eq!(runner.engine.focused_widget_id, Some(71));
+    runner.engine.modifiers = if cfg!(target_os = "macos") {
+        winit::keyboard::ModifiersState::META
+    } else {
+        winit::keyboard::ModifiersState::CONTROL
+    }
+    .into();
+    key(&mut runner, Key::Character("a".into()));
+    assert_eq!(
+        runner.engine.app_state.demo.selected_files,
+        (1..120).collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn actual_vgrid_cancels_mouse_selection_when_release_cannot_arrive() {
     for id in [70, 71] {
@@ -264,7 +318,7 @@ fn actual_vgrid_cancels_mouse_selection_when_release_cannot_arrive() {
             );
             settle(&mut runner);
             assert!(runner.virtual_multi_pointer_capture.is_none());
-            assert!(runner.scroll_drag.is_none());
+            assert!(runner.engine.scroll_drag.is_none());
             assert!(!runner.mouse_down);
             let messages = runner.engine.app_state.messages;
             motion(&mut runner, Point::new(point.x, point.y + 72.0));

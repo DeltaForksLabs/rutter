@@ -3,20 +3,134 @@
 
 //! Pointer-anchored context menus share dropdown surface geometry and navigation.
 
+use std::collections::HashMap;
+
 use skia_safe::{Contains, Font, Point, Rect};
 
-use super::ContextMenuOverlay;
 use super::dropdown_menu_overlay::{DropdownMenuOverlayHit, DropdownMenuScrollTarget};
+use crate::engine::widget_state::WidgetState;
 use crate::i18n::LayoutDirection;
+use crate::widget::{ContextMenuEntry, Widget};
 use crate::widgets::dropdown_menu::{
-    DropdownMenuEntryAccess, DropdownMenuSurface, build_context_menu_surfaces, entries_at_level,
-    point_to_entry,
+    DropdownMenuEntryAccess, DropdownMenuState, DropdownMenuSurface, build_context_menu_surfaces,
+    entries_at_level, point_to_entry,
 };
+
+pub(crate) struct ContextMenuOverlay<'a, Msg> {
+    pub(crate) id: u64,
+    pub(crate) entries: &'a [ContextMenuEntry<'a, Msg>],
+    pub(crate) anchor: Point,
+    pub(crate) state: DropdownMenuState,
+    pub(crate) direction: LayoutDirection,
+}
+
+pub(crate) fn collect_open_context_menus<'w, Msg>(
+    widget: &Widget<'w, Msg>,
+    widget_states: &HashMap<u64, WidgetState>,
+    direction: LayoutDirection,
+) -> Vec<ContextMenuOverlay<'w, Msg>> {
+    let mut menus = Vec::new();
+    collect(
+        widget,
+        widget_states,
+        direction,
+        &mut Vec::new(),
+        &mut menus,
+    );
+    menus
+}
+
+fn collect<'w, Msg>(
+    mut widget: &Widget<'w, Msg>,
+    widget_states: &HashMap<u64, WidgetState>,
+    mut direction: LayoutDirection,
+    path: &mut Vec<usize>,
+    out: &mut Vec<ContextMenuOverlay<'w, Msg>>,
+) {
+    // A provider changes inheritance but must not contribute a widget ID path segment.
+    while let Widget::DirectionProvider {
+        direction: local,
+        child,
+    } = widget
+    {
+        direction = *local;
+        widget = child;
+    }
+    if let Widget::ContextMenu { entries, .. } = widget {
+        let id = widget.resolved_id(path).unwrap();
+        if let Some(menu) = widget_states
+            .get(&id)
+            .and_then(WidgetState::as_context_menu)
+            && menu.is_open
+        {
+            let mut state = menu.navigation.clone();
+            if !state.is_open() {
+                state.open_at_index(None);
+            }
+            out.push(ContextMenuOverlay {
+                id,
+                entries,
+                anchor: Point::new(menu.anchor_x, menu.anchor_y),
+                state,
+                direction,
+            });
+        }
+    }
+
+    let mut visit = |index, child: &Widget<'w, Msg>| {
+        path.push(index);
+        collect(child, widget_states, direction, path, out);
+        path.pop();
+    };
+    match widget {
+        Widget::Column { children, .. } | Widget::Row { children, .. } => {
+            for (index, child) in children.iter().enumerate() {
+                visit(index, child);
+            }
+        }
+        Widget::Container { child, .. }
+        | Widget::ContextMenu { child, .. }
+        | Widget::PointerRegion { child, .. }
+        | Widget::PointerRegionWith { child, .. }
+        | Widget::Tooltip { child, .. }
+        | Widget::ScrollView { child, .. }
+        | Widget::TableOfContents { child, .. }
+        | Widget::Accordion {
+            expanded: true,
+            child,
+            ..
+        }
+        | Widget::Modal {
+            visible: true,
+            child,
+            ..
+        }
+        | Widget::Dialog {
+            visible: true,
+            child,
+            ..
+        }
+        | Widget::Drawer {
+            open: true, child, ..
+        } => visit(0, child),
+        Widget::Popover {
+            anchor,
+            content,
+            open,
+            ..
+        } => {
+            visit(0, anchor);
+            if *open {
+                visit(1, content);
+            }
+        }
+        _ => {}
+    }
+}
 
 pub(crate) fn context_surfaces<Msg>(
     menu: &ContextMenuOverlay<'_, Msg>,
     viewport: (f32, f32),
-    direction: LayoutDirection,
     font: &Font,
 ) -> Vec<DropdownMenuSurface> {
     build_context_menu_surfaces(
@@ -24,7 +138,7 @@ pub(crate) fn context_surfaces<Msg>(
         menu.entries,
         &menu.state,
         Rect::from_xywh(0.0, 0.0, viewport.0, viewport.1),
-        direction,
+        menu.direction,
         font,
     )
 }
@@ -51,14 +165,13 @@ pub(crate) fn context_cursor_targets<Msg>(
     menus: &[ContextMenuOverlay<'_, Msg>],
     point: Point,
     viewport: (f32, f32),
-    direction: LayoutDirection,
     font: &Font,
 ) -> (
     Option<DropdownMenuOverlayHit>,
     Option<DropdownMenuScrollTarget>,
 ) {
     for menu in menus.iter().rev() {
-        let surfaces = context_surfaces(menu, viewport, direction, font);
+        let surfaces = context_surfaces(menu, viewport, font);
         if let Some(surface) = surfaces
             .iter()
             .rev()

@@ -8,6 +8,7 @@ use taffy::prelude::{NodeId, TaffyTree};
 
 use super::ImageRenderCache;
 use super::NativeMenuKind;
+use super::context_menu_overlay::{ContextMenuOverlay, context_surfaces};
 use super::control_icons::{ControlChevronDirection, draw_control_chevron};
 #[cfg(test)]
 use super::menu_row::dropdown_entry_label_clip;
@@ -37,14 +38,13 @@ struct MenuContent<'a, Entry> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_context_menu<Msg>(
     canvas: &Canvas,
-    menu: &super::ContextMenuOverlay<'_, Msg>,
+    menu: &ContextMenuOverlay<'_, Msg>,
     viewport: (f32, f32),
     mouse: Point,
     font: &Font,
     image_cache: &mut ImageRenderCache,
     theme: &Theme,
     scale: f32,
-    direction: LayoutDirection,
 ) {
     draw_context_menu_with_surfaces(
         canvas,
@@ -55,7 +55,6 @@ pub(crate) fn draw_context_menu<Msg>(
         image_cache,
         theme,
         scale,
-        direction,
         None,
     );
 }
@@ -63,21 +62,20 @@ pub(crate) fn draw_context_menu<Msg>(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_context_menu_with_surfaces<Msg>(
     canvas: &Canvas,
-    menu: &super::ContextMenuOverlay<'_, Msg>,
+    menu: &ContextMenuOverlay<'_, Msg>,
     viewport: (f32, f32),
     mouse: Point,
     font: &Font,
     image_cache: &mut ImageRenderCache,
     theme: &Theme,
     scale: f32,
-    direction: LayoutDirection,
     resolved: Option<&[DropdownMenuSurface]>,
 ) {
     let rebuilt;
     let surfaces = if let Some(surfaces) = resolved {
         surfaces
     } else {
-        rebuilt = super::context_menu_overlay::context_surfaces(menu, viewport, direction, font);
+        rebuilt = context_surfaces(menu, viewport, font);
         &rebuilt
     };
     let content = MenuContent {
@@ -85,7 +83,7 @@ pub(crate) fn draw_context_menu_with_surfaces<Msg>(
         state: &menu.state,
     };
     let hover = hover_path(content.entries, surfaces, mouse);
-    let mut painter = MenuPainter::new(canvas, font, theme, direction, true, image_cache);
+    let mut painter = MenuPainter::new(canvas, font, theme, menu.direction, true, image_cache);
     painter.scale = scale;
     for surface in surfaces {
         painter.draw_surface(&content, surface, hover.as_deref());
@@ -133,7 +131,6 @@ pub(crate) fn draw_dropdown_menu_overlays<'a, Msg>(
     fonts: &mut FontCache,
     theme: &Theme,
     scale: f32,
-    direction: LayoutDirection,
     native_menu: Option<NativeMenuKind>,
     image_cache: &mut ImageRenderCache,
 ) {
@@ -164,7 +161,6 @@ pub(crate) fn draw_dropdown_menu_overlays<'a, Msg>(
         shows_interaction_effects,
         fonts,
         theme,
-        direction,
         image_cache,
         scale,
     );
@@ -180,7 +176,6 @@ pub(crate) fn draw_native_dropdown(
     mouse: Point,
     fonts: &mut FontCache,
     theme: &Theme,
-    direction: LayoutDirection,
     resolved: Option<&[DropdownMenuSurface]>,
     image_cache: &mut ImageRenderCache,
     scale: f32,
@@ -191,7 +186,7 @@ pub(crate) fn draw_native_dropdown(
         let surfaces = if let Some(surfaces) = resolved {
             surfaces
         } else {
-            rebuilt = overlay_surfaces(menu, viewport, direction);
+            rebuilt = overlay_surfaces(menu, viewport);
             &rebuilt
         };
         let hover = hover_path(&menu.entries, surfaces, mouse);
@@ -199,7 +194,7 @@ pub(crate) fn draw_native_dropdown(
             entries: &menu.entries,
             state: &menu.state,
         };
-        let mut painter = MenuPainter::new(canvas, &font, theme, direction, true, image_cache);
+        let mut painter = MenuPainter::new(canvas, &font, theme, menu.direction, true, image_cache);
         painter.scale = scale;
         for surface in surfaces {
             painter.draw_surface(&content, surface, hover.as_deref());
@@ -239,9 +234,8 @@ pub(crate) fn hit_test_dropdown_menu_overlay(
     overlays: &[DropdownOverlay<'_>],
     point: Point,
     viewport: (f32, f32),
-    direction: LayoutDirection,
 ) -> Option<DropdownMenuOverlayHit> {
-    if let Some(hit) = surface_hit_stack(overlays, point, viewport, direction) {
+    if let Some(hit) = surface_hit_stack(overlays, point, viewport) {
         return Some(hit);
     }
     if let Some(menu) = overlays
@@ -260,10 +254,9 @@ fn surface_hit_stack(
     overlays: &[DropdownOverlay<'_>],
     point: Point,
     viewport: (f32, f32),
-    direction: LayoutDirection,
 ) -> Option<DropdownMenuOverlayHit> {
     for menu in overlays.iter().rev() {
-        let surfaces = overlay_surfaces(menu, viewport, direction);
+        let surfaces = overlay_surfaces(menu, viewport);
         if let Some(surface) = surfaces
             .iter()
             .rev()
@@ -285,10 +278,9 @@ pub(crate) fn dropdown_menu_entry_hover_at(
     overlays: &[DropdownOverlay<'_>],
     point: Point,
     viewport: (f32, f32),
-    direction: LayoutDirection,
 ) -> Option<DropdownMenuOverlayHit> {
     overlays.iter().rev().find_map(|menu| {
-        overlay_surfaces(menu, viewport, direction)
+        overlay_surfaces(menu, viewport)
             .iter()
             .rev()
             .find_map(|surface| entry_hit(menu, surface, point))
@@ -317,10 +309,9 @@ pub(crate) fn dropdown_menu_scroll_target_at(
     overlays: &[DropdownOverlay<'_>],
     point: Point,
     viewport: (f32, f32),
-    direction: LayoutDirection,
 ) -> Option<DropdownMenuScrollTarget> {
     overlays.iter().rev().find_map(|menu| {
-        overlay_surfaces(menu, viewport, direction)
+        overlay_surfaces(menu, viewport)
             .iter()
             .rev()
             .find(|surface| surface.rect.contains(point))
@@ -333,13 +324,18 @@ pub(crate) fn dropdown_menu_scroll_target_at(
     })
 }
 
-fn overlay_surfaces(
+pub(crate) fn overlay_surfaces(
     menu: &DropdownOverlay<'_>,
     viewport: (f32, f32),
-    direction: LayoutDirection,
 ) -> Vec<DropdownMenuSurface> {
     let bounds = SkiaRect::from_xywh(0.0, 0.0, viewport.0, viewport.1);
-    build_open_menu_surfaces(menu.anchor, &menu.entries, &menu.state, bounds, direction)
+    build_open_menu_surfaces(
+        menu.anchor,
+        &menu.entries,
+        &menu.state,
+        bounds,
+        menu.direction,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -351,21 +347,20 @@ fn draw_collected_overlays(
     shows_interaction_effects: bool,
     fonts: &mut FontCache,
     theme: &Theme,
-    direction: LayoutDirection,
     image_cache: &mut ImageRenderCache,
     scale: f32,
 ) {
     let font = get_cached_font(fonts, "sans-serif", theme.font_body);
-    let mut painter = MenuPainter::new(
-        canvas,
-        &font,
-        theme,
-        direction,
-        shows_interaction_effects,
-        image_cache,
-    );
-    painter.scale = scale;
     for menu in overlays {
+        let mut painter = MenuPainter::new(
+            canvas,
+            &font,
+            theme,
+            menu.direction,
+            shows_interaction_effects,
+            image_cache,
+        );
+        painter.scale = scale;
         painter.draw_menu(menu, viewport, mouse);
     }
 }
@@ -401,7 +396,7 @@ impl<'a> MenuPainter<'a> {
     }
 
     fn draw_menu(&mut self, menu: &DropdownOverlay<'_>, viewport: (f32, f32), mouse: Point) {
-        let surfaces = overlay_surfaces(menu, viewport, self.direction);
+        let surfaces = overlay_surfaces(menu, viewport);
         let hover = hover_path(&menu.entries, &surfaces, mouse);
         let content = MenuContent {
             entries: &menu.entries,

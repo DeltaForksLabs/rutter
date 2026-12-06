@@ -12,7 +12,7 @@ use taffy::prelude::*;
 use rutter::{AppLogic, RutterRunner, Theme, Widget};
 
 use super::{
-    layout::responsive_width,
+    layout::{disabled_checkbox, responsive_width},
     theme_selector::{ExampleTheme, example_theme_selector},
 };
 
@@ -22,11 +22,13 @@ const ITEM_COUNT: usize = 60;
 pub struct ScrollDemoState {
     pub theme: ExampleTheme,
     pub selected: Vec<usize>,
+    disabled: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum Msg {
     ThemeChanged(ExampleTheme),
+    SetDisabled(bool),
     ItemToggled(usize),
 }
 
@@ -131,6 +133,7 @@ impl AppLogic for ScrollDemo {
                     size: 14.0,
                     style: Style::default(),
                 },
+                disabled_checkbox("Disable scroll view", s.disabled, Msg::SetDisabled),
                 Widget::ScrollView {
                     id: 70,
                     style: scroll_s,
@@ -138,7 +141,7 @@ impl AppLogic for ScrollDemo {
                         style: inner_col,
                         children: items,
                     }),
-                },
+                }.enabled(!s.disabled),
                 Widget::Text {
                     content: "Clique em itens para alternar a seleção; use ↑↓, PageUp/PageDown e Home/End para navegar."
                         .into(),
@@ -153,6 +156,7 @@ impl AppLogic for ScrollDemo {
     fn update(s: &mut ScrollDemoState, msg: Msg, _: &mut Clipboard) {
         match msg {
             Msg::ThemeChanged(theme) => s.theme = theme,
+            Msg::SetDisabled(disabled) => s.disabled = disabled,
             Msg::ItemToggled(index) => toggle_scroll_selection(&mut s.selected, index),
         }
     }
@@ -220,11 +224,13 @@ mod geometry_tests {
                 let mut state = ScrollDemoState {
                     theme,
                     selected: vec![1, 59],
+                    disabled: false,
                 };
                 let view = ScrollDemo::view(&mut state);
                 let mut unselected = ScrollDemoState {
                     theme,
                     selected: vec![],
+                    disabled: false,
                 };
                 let unselected_view = ScrollDemo::view(&mut unselected);
                 let mut tree = TaffyTree::new();
@@ -238,7 +244,7 @@ mod geometry_tests {
                 );
                 let page_node = tree.children(root).unwrap()[1];
                 let document_node = tree.children(page_node).unwrap()[0];
-                let scroll_node = tree.children(document_node).unwrap()[2];
+                let scroll_node = tree.children(document_node).unwrap()[3];
                 let content_node = tree.children(scroll_node).unwrap()[0];
                 let page = tree.layout(page_node).unwrap();
                 let document = tree.layout(document_node).unwrap();

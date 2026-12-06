@@ -15,7 +15,7 @@ use rutter::{
 };
 
 use super::{
-    layout::responsive_width,
+    layout::{disabled_checkbox, responsive_width},
     theme_selector::{ExampleTheme, example_theme_selector},
 };
 
@@ -27,6 +27,9 @@ pub struct VGridDemoState {
     pub file_keys: Vec<VirtualItemKey>,
     pub file_sections: Vec<GridSection<'static>>,
     pub selected_files: Vec<usize>,
+    grid_disabled: bool,
+    explorer_disabled: bool,
+    first_folder_disabled: bool,
 }
 
 impl Default for VGridDemoState {
@@ -35,6 +38,9 @@ impl Default for VGridDemoState {
             theme: ExampleTheme::default(),
             selected: Vec::new(),
             selected_files: Vec::new(),
+            grid_disabled: false,
+            explorer_disabled: false,
+            first_folder_disabled: false,
             file_keys: (1..=120)
                 .map(|key| VirtualItemKey::new(key).unwrap())
                 .collect(),
@@ -57,6 +63,9 @@ impl Default for VGridDemoState {
 #[derive(Debug, Clone)]
 pub enum Msg {
     ThemeChanged(ExampleTheme),
+    SetGridDisabled(bool),
+    SetExplorerDisabled(bool),
+    SetFirstFolderDisabled(bool),
     SelectionChanged(Vec<usize>),
     FileSelected(usize),
     FilesSelected(Vec<usize>),
@@ -86,7 +95,12 @@ impl AppLogic for VGridDemo {
         };
         let grid_s = responsive_width(720.0, Dimension::length(420.0));
         let file_selection = VirtualSelection::multiple(&s.selected_files, Msg::FilesSelected);
-        let files = KeyedVirtualItems::try_new(&s.file_keys, &file_card)
+        let build_file: &dyn Fn(usize) -> Option<Widget<'a, Msg>> = if s.first_folder_disabled {
+            &file_card_with_disabled_folder
+        } else {
+            &file_card
+        };
+        let files = KeyedVirtualItems::try_new(&s.file_keys, build_file)
             .unwrap()
             .with_grid_sections(
                 GridSections::try_new(&s.file_sections, s.file_keys.len(), Default::default())
@@ -114,6 +128,7 @@ impl AppLogic for VGridDemo {
                     size: 14.0,
                     style: Style::default(),
                 },
+                disabled_checkbox("Disable virtual grid", s.grid_disabled, Msg::SetGridDisabled),
                 Widget::virtual_grid_with_selection(
                     4,
                     72.0,
@@ -122,7 +137,8 @@ impl AppLogic for VGridDemo {
                     VirtualSelection::multiple(&s.selected, Msg::SelectionChanged),
                     grid_s,
                 )
-                .with_id(70),
+                .with_id(70)
+                .enabled(!s.grid_disabled),
                 Widget::Text {
                     content: "Arraste para selecionar um retângulo. Shift+setas estende; Ctrl/Command+A seleciona tudo."
                         .into(),
@@ -137,8 +153,17 @@ impl AppLogic for VGridDemo {
                     content: file_selection_caption(&s.selected_files),
                     color: None, size: 13.0, style: Style::default(),
                 },
+                Widget::Row {
+                    children: vec![
+                        disabled_checkbox("Disable file explorer", s.explorer_disabled, Msg::SetExplorerDisabled),
+                        disabled_checkbox("Disable first folder", s.first_folder_disabled, Msg::SetFirstFolderDisabled),
+                    ],
+                    style: super::layout::flow(),
+                },
                 Widget::interactive_virtual_grid_content(3, 72.0, files, Msg::FileSelected,
-                    responsive_width(720.0, Dimension::length(240.0))).with_id(71),
+                    responsive_width(720.0, Dimension::length(240.0)))
+                    .with_id(71)
+                    .enabled(!s.explorer_disabled),
                 Widget::Text {
                     content: "Clique ou arraste para selecionar; Ctrl/Command alterna ou adiciona. Shift estende uma faixa; setas, Home/End, Page Up/Down, Espaço e Ctrl/Command+A também funcionam. Cabeçalhos não são selecionáveis.".into(),
                     color: None, size: 11.0, style: Style::default(),
@@ -150,6 +175,9 @@ impl AppLogic for VGridDemo {
     fn update(s: &mut VGridDemoState, msg: Msg, _: &mut Clipboard) {
         match msg {
             Msg::ThemeChanged(theme) => s.theme = theme,
+            Msg::SetGridDisabled(disabled) => s.grid_disabled = disabled,
+            Msg::SetExplorerDisabled(disabled) => s.explorer_disabled = disabled,
+            Msg::SetFirstFolderDisabled(disabled) => s.first_folder_disabled = disabled,
             Msg::SelectionChanged(selected) => s.selected = selected,
             Msg::FileSelected(index) => s.selected_files = vec![index],
             Msg::FilesSelected(indices) => s.selected_files = indices,
@@ -195,6 +223,10 @@ fn file_card<'a>(index: usize) -> Option<Widget<'a, Msg>> {
             ..Style::default()
         },
     })
+}
+
+fn file_card_with_disabled_folder<'a>(index: usize) -> Option<Widget<'a, Msg>> {
+    file_card(index).map(|card| card.enabled(index != 0))
 }
 
 pub fn run() {

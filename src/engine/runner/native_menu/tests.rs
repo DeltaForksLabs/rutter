@@ -2,6 +2,7 @@ use super::*;
 use crate::widgets::dropdown_menu::{
     DropdownMenuEntry, DropdownMenuState, point_to_entry, row_rect,
 };
+use skia_safe::Rect;
 use winit::dpi::LogicalPosition;
 use winit::window::WindowConstraintAdjustment;
 

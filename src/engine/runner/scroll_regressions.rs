@@ -640,7 +640,10 @@ fn task63_nested_track_jump_uses_live_parent_offset() {
     scroll(&mut runner, 10, 150.0);
     // Inner viewport is painted at y=10, not its document y=160.
     click(&mut runner, 170.0, 85.0);
-    assert_eq!(runner.scroll_drag.as_ref().map(|drag| drag.id), Some(11));
+    assert_eq!(
+        runner.engine.scroll_drag.as_ref().map(|drag| drag.id),
+        Some(11)
+    );
     let state = runner.engine.widget_states[&11].as_scroll().unwrap();
     let thumb = (state.viewport_h * state.thumb_ratio()).max(20.0);
     let expected = (75.0 - thumb * 0.5) / (state.viewport_h - thumb)

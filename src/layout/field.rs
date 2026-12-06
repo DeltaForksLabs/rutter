@@ -35,7 +35,7 @@ impl FieldInsets {
     }
 
     pub fn for_widget<Msg>(widget: &Widget<'_, Msg>) -> Self {
-        match widget {
+        match widget.without_direction_provider() {
             Widget::Disabled { child } => Self::for_widget(child),
             Widget::TextInput {
                 label, error_msg, ..

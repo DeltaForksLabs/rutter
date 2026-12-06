@@ -64,6 +64,7 @@ use crate::accessibility::{
     LazyActivationHandler,
 };
 use crate::app::{AppLogic, SurfaceConfig};
+use crate::i18n::LayoutDirection;
 use crate::input_limits::{InputKind, InputLimitError, InputLimits};
 use crate::layout::{
     RutterContext, SyncedLayoutTree, compute_layout, sync_taffy_tree_with_direction,
@@ -147,6 +148,7 @@ fn collect_toast_runtime_updates<Msg>(widget: &Widget<Msg>, out: &mut Vec<ToastR
 }
 
 fn contains_live_clock<Msg>(widget: &Widget<Msg>) -> bool {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Clock { .. } => true,
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
@@ -157,7 +159,7 @@ fn contains_live_clock<Msg>(widget: &Widget<Msg>) -> bool {
 }
 
 fn contains_live_clock_child<Msg>(widget: &Widget<Msg>) -> bool {
-    match widget {
+    match widget.without_direction_provider() {
         Widget::Disabled { child } => contains_live_clock(child),
         Widget::Container { child, .. }
         | Widget::PointerRegion { child, .. }
@@ -200,6 +202,7 @@ fn collect_toast_runtime_updates_impl<Msg>(
     out: &mut Vec<ToastRuntimeUpdate>,
     path: &mut Vec<usize>,
 ) {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Disabled { child } => collect_toast_runtime_updates_impl(child, out, path),
         Widget::Toast {
@@ -284,6 +287,7 @@ fn collect_overlay_focus_scope<Msg>(
     path: &mut Vec<usize>,
     drawer_scope: &mut Option<u64>,
 ) -> bool {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Disabled { .. } => false,
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
@@ -397,6 +401,7 @@ fn collect_overlay_focus_scope<Msg>(
 }
 
 fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path: &mut Vec<usize>) {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Badge { badge, .. } if badge.is_interactive() => {
             out.push(widget.keyboard_focus_id(path).unwrap());
@@ -908,6 +913,8 @@ impl<Msg> std::fmt::Debug for PointerRegionRuntime<Msg> {
 
 #[derive(Debug)]
 struct WidgetRuntimeCaches<Msg: Clone> {
+    rtl_controls: HashSet<u64>,
+    disabled_scrolls: HashSet<u64>,
     viewport_geometry: scroll_runtime::ViewportGeometry,
     drawers: HashMap<u64, drawer_runtime::DrawerRuntime<Msg>>,
     drawer_focus_scope: Option<u64>,
@@ -955,6 +962,7 @@ struct RuntimeMetadataTraversal {
     abs: Point,
     spacing: f32,
     disabled: bool,
+    direction: LayoutDirection,
 }
 
 #[derive(Clone, Copy)]
@@ -967,6 +975,8 @@ struct RuntimeMetadataSources<'a> {
 impl<Msg: Clone> Default for WidgetRuntimeCaches<Msg> {
     fn default() -> Self {
         Self {
+            rtl_controls: HashSet::new(),
+            disabled_scrolls: HashSet::new(),
             viewport_geometry: scroll_runtime::ViewportGeometry::default(),
             drawers: HashMap::new(),
             drawer_focus_scope: None,
@@ -1036,6 +1046,8 @@ impl<Msg: Clone> WidgetRuntimeCaches<Msg> {
     }
 
     fn clear(&mut self) {
+        self.rtl_controls.clear();
+        self.disabled_scrolls.clear();
         self.viewport_geometry = scroll_runtime::ViewportGeometry::default();
         self.drawers.clear();
         self.drawer_focus_scope = None;
@@ -1433,6 +1445,7 @@ fn collect_interactive_virtual_liveness<Msg>(
     custom_ids: &mut Vec<u64>,
     path: &mut Vec<usize>,
 ) {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::InteractiveVirtualListContent {
             item_height, items, ..
@@ -1536,7 +1549,7 @@ fn collect_interactive_virtual_children<Msg>(
     custom_ids: &mut Vec<u64>,
     path: &mut Vec<usize>,
 ) {
-    match widget {
+    match widget.without_direction_provider() {
         // Disabled wrappers suppress input, not presentation-state liveness,
         // and are transparent to both identity paths and layout nodes.
         Widget::Disabled { child } => collect_interactive_virtual_liveness(
@@ -1627,6 +1640,7 @@ fn append_interactive_virtual_focus_order<Msg>(
     focus_order: &mut Vec<u64>,
     path: &mut Vec<usize>,
 ) {
+    let widget = widget.without_direction_provider();
     let Some(child_focuses) = interactive_collection_focuses(widget, states, path) else {
         return append_interactive_child_focuses(widget, states, focus_order, path);
     };
@@ -1638,6 +1652,7 @@ fn interactive_collection_focuses<Msg>(
     states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
 ) -> Option<Vec<u64>> {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::InteractiveVirtualListContent {
             item_height, items, ..
@@ -1772,7 +1787,7 @@ fn append_interactive_child_focuses<Msg>(
     focus_order: &mut Vec<u64>,
     path: &mut Vec<usize>,
 ) {
-    match widget {
+    match widget.without_direction_provider() {
         Widget::Disabled { .. } => {}
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             for (index, child) in children.iter().enumerate() {
@@ -1997,6 +2012,7 @@ fn sync_table_of_contents_runtime<Msg: Clone>(
         ),
         spacing,
         disabled: false,
+        direction: LayoutDirection::default(),
     }))
 }
 
@@ -2173,6 +2189,7 @@ pub struct RutterEngine<A: AppLogic> {
     pub focused_widget_id: Option<u64>,
     pending_focus_reveal: bool,
     pub active_scroll_id: Option<u64>,
+    scroll_drag: Option<runner::ScrollDrag>,
     pub drag_slider_id: Option<u64>,
     drag_slider_generation: Option<u64>,
     pub clipboard: Clipboard,
@@ -2280,6 +2297,7 @@ impl<A: AppLogic> RutterEngine<A> {
             focused_widget_id: None,
             pending_focus_reveal: false,
             active_scroll_id: None,
+            scroll_drag: None,
             drag_slider_id: None,
             drag_slider_generation: None,
             clipboard: Clipboard::new()?,
@@ -2379,6 +2397,7 @@ impl<A: AppLogic> RutterEngine<A> {
 
     pub(crate) fn release_surface(&mut self) {
         self.drawer_capture = None;
+        self.scroll_drag = None;
         self.cancel_slider_drag();
         self.accessibility_adapter = None;
         self.accessibility_actions.retire_generation();
@@ -2695,6 +2714,19 @@ impl<A: AppLogic> RutterEngine<A> {
                 .any(|state| state.is_open)
     }
 
+    // IDs in this publication carry the effective direction, not the locale.
+    fn control_direction(&self, id: u64) -> LayoutDirection {
+        if self.runtime_caches.rtl_controls.contains(&id) {
+            LayoutDirection::Rtl
+        } else {
+            LayoutDirection::Ltr
+        }
+    }
+
+    fn scroll_target_is_live(&self, id: u64) -> bool {
+        self.widget_states.contains_key(&id) && !self.runtime_caches.disabled_scrolls.contains(&id)
+    }
+
     pub fn close_popover(&mut self, id: u64) -> bool {
         let hidden = self
             .runtime_caches
@@ -2767,6 +2799,9 @@ impl<A: AppLogic> RutterEngine<A> {
     }
 
     pub(crate) fn start_smooth_scroll(&mut self, id: u64, target_offset: f32, now: Instant) {
+        if !self.scroll_target_is_live(id) {
+            return;
+        }
         let Some(scroll) = self.widget_states.get(&id).and_then(WidgetState::as_scroll) else {
             return;
         };
@@ -3071,6 +3106,22 @@ impl<A: AppLogic> RutterEngine<A> {
         // another publication (in particular, password values).
         self.runtime_cache_scratch.clear();
         drop(widget_tree);
+        let disabled_scrolls = &self.runtime_caches.disabled_scrolls;
+        self.smooth_scrolls
+            .retain(|id, _| !disabled_scrolls.contains(id));
+        if self
+            .active_scroll_id
+            .is_some_and(|id| disabled_scrolls.contains(&id))
+        {
+            self.active_scroll_id = None;
+        }
+        if self
+            .scroll_drag
+            .as_ref()
+            .is_some_and(|drag| !self.scroll_target_is_live(drag.id))
+        {
+            self.scroll_drag = None;
+        }
         if self
             .drag_slider_id
             .is_some_and(|id| !self.runtime_caches.sliders.contains_key(&id))
@@ -3209,6 +3260,7 @@ impl<A: AppLogic> RutterEngine<A> {
                 abs: Point::new(0.0, 0.0),
                 spacing,
                 disabled: false,
+                direction: LayoutDirection::default(),
             },
             &mut path,
         )
@@ -3223,6 +3275,15 @@ impl<A: AppLogic> RutterEngine<A> {
         traversal: RuntimeMetadataTraversal,
         path: &mut Vec<usize>,
     ) -> Result<(), WidgetIdError> {
+        let mut traversal = traversal;
+        let mut widget = widget;
+        while let Widget::DirectionProvider { direction, child } = widget {
+            traversal.direction = *direction;
+            widget = child;
+        }
+        if let Some(node) = traversal.node {
+            traversal.direction = crate::render::node_layout_direction(sources.taffy, node);
+        }
         if let Widget::Disabled { child } = widget {
             // Disabled is transparent to layout nodes and widget identity.
             return Self::sync_runtime_metadata_impl(
@@ -3241,6 +3302,24 @@ impl<A: AppLogic> RutterEngine<A> {
         let layout = traversal
             .node
             .and_then(|node| sources.taffy.layout(node).ok());
+        if (traversal.disabled || traversal.direction == LayoutDirection::Rtl)
+            && let Some(id) = widget.resolved_id(path)
+        {
+            if traversal.disabled
+                && widget_states.get(&id).is_some_and(|state| {
+                    state.as_scroll().is_some()
+                        || state.as_vlist().is_some()
+                        || state.as_vgrid().is_some()
+                        || state.as_carousel().is_some()
+                        || state.as_table().is_some()
+                })
+            {
+                runtime_caches.disabled_scrolls.insert(id);
+            }
+            if !traversal.disabled && traversal.direction == LayoutDirection::Rtl {
+                runtime_caches.rtl_controls.insert(id);
+            }
+        }
         let abs_pos = layout
             .map(|layout| {
                 Point::new(
@@ -4153,6 +4232,7 @@ impl<A: AppLogic> RutterEngine<A> {
                             abs: abs_pos,
                             spacing: traversal.spacing,
                             disabled: true,
+                            direction: traversal.direction,
                         })
                 } else {
                     sync_table_of_contents_runtime(
@@ -4260,11 +4340,10 @@ impl<A: AppLogic> RutterEngine<A> {
                     )?;
                 }
                 let node_children = Self::children_for(traversal.node, sources.taffy);
-                if !traversal.disabled
-                    && let Some(ws) = widget_states.get_mut(&resolved_id)
+                if let Some(ws) = widget_states.get_mut(&resolved_id)
                     && let Some(popover) = ws.as_popover_mut()
                 {
-                    popover.set_open(*open);
+                    popover.set_open(*open && !traversal.disabled);
                     if let Some(anchor_node) = node_children.first().copied()
                         && let Ok(anchor_layout) = sources.taffy.layout(anchor_node)
                     {
@@ -4290,6 +4369,7 @@ impl<A: AppLogic> RutterEngine<A> {
                             abs: abs_pos,
                             spacing: traversal.spacing,
                             disabled: traversal.disabled,
+                            direction: traversal.direction,
                         },
                         path,
                     )?;
@@ -4312,6 +4392,7 @@ impl<A: AppLogic> RutterEngine<A> {
                             abs: Point::new(0.0, 0.0),
                             spacing: traversal.spacing,
                             disabled: traversal.disabled,
+                            direction: traversal.direction,
                         },
                         path,
                     )?;
@@ -4333,6 +4414,7 @@ impl<A: AppLogic> RutterEngine<A> {
                             abs: abs_pos,
                             spacing: traversal.spacing,
                             disabled: traversal.disabled,
+                            direction: traversal.direction,
                         },
                         path,
                     )?;
@@ -4392,6 +4474,7 @@ impl<A: AppLogic> RutterEngine<A> {
                         abs: abs_pos,
                         spacing: traversal.spacing,
                         disabled: traversal.disabled,
+                        direction: traversal.direction,
                     },
                     path,
                 )?;
@@ -4412,6 +4495,7 @@ impl<A: AppLogic> RutterEngine<A> {
                         abs: abs_pos,
                         spacing: traversal.spacing,
                         disabled: true,
+                        direction: traversal.direction,
                     },
                     path,
                 )?;
@@ -4498,6 +4582,7 @@ impl<A: AppLogic> RutterEngine<A> {
                         abs: Point::new(0.0, 0.0),
                         spacing: 8.0,
                         disabled: traversal.disabled,
+                        direction,
                     },
                     path,
                 )

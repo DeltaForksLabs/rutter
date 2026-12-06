@@ -144,7 +144,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         let target = runtime.move_target(
             active,
             navigation,
-            A::locale().direction() == LayoutDirection::Rtl,
+            self.engine.control_direction(id) == LayoutDirection::Rtl,
             primary_table_modifier(modifiers),
         );
         let Some(target) = target else { return false };
@@ -221,6 +221,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     pub(super) fn scroll_table(&mut self, id: u64, delta_x: f32, delta_y: f32) -> bool {
+        let direction = self.engine.control_direction(id);
         let Some(state) = self
             .engine
             .widget_states
@@ -229,7 +230,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         else {
             return false;
         };
-        let mut horizontal = match A::locale().direction() {
+        let mut horizontal = match direction {
             LayoutDirection::Ltr => delta_x,
             LayoutDirection::Rtl => -delta_x,
         };

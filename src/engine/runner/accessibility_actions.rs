@@ -290,10 +290,15 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         if !self.focus_accessibility_target(target) {
             return false;
         }
-        let key = if increment {
-            NamedKey::ArrowRight
-        } else {
-            NamedKey::ArrowLeft
+        // Numeric actions use direction-independent steps; keep the existing
+        // previous/next routing for controls such as Select.
+        let numeric = self.engine.runtime_caches.sliders.contains_key(&target)
+            || self.engine.runtime_caches.counters.contains_key(&target);
+        let key = match (numeric, increment) {
+            (true, true) => NamedKey::ArrowUp,
+            (true, false) => NamedKey::ArrowDown,
+            (false, true) => NamedKey::ArrowRight,
+            (false, false) => NamedKey::ArrowLeft,
         };
         self.handle_focused_widget_key(&Key::Named(key), false)
     }

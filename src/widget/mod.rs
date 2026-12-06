@@ -771,6 +771,11 @@ pub enum Widget<'a, Msg> {
     Disabled {
         child: Box<Widget<'a, Msg>>,
     },
+    /// Overrides layout and text direction for a subtree without a layout node.
+    DirectionProvider {
+        direction: crate::LayoutDirection,
+        child: Box<Widget<'a, Msg>>,
+    },
     Divider {
         style: Style,
         orientation: Orientation,
@@ -1390,6 +1395,36 @@ impl<'a, Msg> Widget<'a, Msg> {
                 child: Box::new(self),
             }
         }
+    }
+
+    /// Sets the layout and text direction of this widget and its descendants.
+    /// A nested provider overrides its nearest ancestor; without a provider,
+    /// widgets inherit the window's application locale. This does not change
+    /// the locale, translations, layout depth, or widget IDs.
+    pub fn direction_provider(direction: crate::LayoutDirection, child: Self) -> Self {
+        Self::DirectionProvider {
+            direction,
+            child: Box::new(child),
+        }
+    }
+
+    /// Wraps this widget in a direction provider.
+    pub fn with_direction(self, direction: crate::LayoutDirection) -> Self {
+        Self::direction_provider(direction, self)
+    }
+
+    // Once layout has consumed the provider, other visitors can use the same
+    // widget path and layout node as the child. Disabled is deliberately opaque.
+    pub(crate) fn without_direction_provider(&self) -> &Self {
+        let mut widget = self;
+        while let Self::DirectionProvider { child, .. } = widget {
+            widget = child;
+        }
+        widget
+    }
+
+    pub(crate) fn is_disabled(&self) -> bool {
+        matches!(self.without_direction_provider(), Self::Disabled { .. })
     }
 
     /// Creates a framework-integrated custom leaf with a stable manual ID.
@@ -3211,6 +3246,7 @@ impl<'a, Msg> Widget<'a, Msg> {
 
     fn assign_raw_id(&mut self, id: u64) -> bool {
         match self {
+            Self::DirectionProvider { child, .. } => child.assign_raw_id(id),
             Self::TextInput { id: slot, .. }
             | Self::Badge { id: slot, .. }
             | Self::Avatar { id: slot, .. }
@@ -3407,7 +3443,7 @@ impl<'a, Msg> Widget<'a, Msg> {
     }
 
     pub(crate) fn resolved_id(&self, path: &[usize]) -> Option<u64> {
-        let (raw_id, tag, _) = self.id_owner_metadata()?;
+        let (raw_id, tag, _) = self.without_direction_provider().id_owner_metadata()?;
         Some(resolve_widget_id(raw_id?, tag, path))
     }
 

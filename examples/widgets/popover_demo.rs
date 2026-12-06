@@ -12,13 +12,14 @@ use taffy::prelude::*;
 use rutter::{AppLogic, ButtonVariant, RutterRunner, Theme, Widget};
 
 use super::{
-    layout::responsive_width,
+    layout::{disabled_checkbox, responsive_width},
     theme_selector::{ExampleTheme, example_theme_selector},
 };
 
 pub struct PopoverDemoState {
     pub theme: ExampleTheme,
     pub open: bool,
+    disabled: bool,
     pub selected: &'static str,
     pub last_action: String,
 }
@@ -26,6 +27,7 @@ pub struct PopoverDemoState {
 #[derive(Debug, Clone)]
 pub enum Msg {
     ThemeChanged(ExampleTheme),
+    SetDisabled(bool),
     Toggle,
     Close,
     Pick(&'static str),
@@ -42,6 +44,7 @@ impl AppLogic for PopoverDemo {
         PopoverDemoState {
             theme: ExampleTheme::Dark,
             open: false,
+            disabled: false,
             selected: "Amber",
             last_action: "Open the popover and pick an option.".into(),
         }
@@ -91,7 +94,7 @@ impl AppLogic for PopoverDemo {
         let option_button = |label: &'static str| Widget::Button {
             text: label,
             on_press: Msg::Pick(label),
-            style: responsive_width(88.0, Dimension::length(36.0)),
+            style: responsive_width(104.0, Dimension::length(36.0)),
             color: None,
             variant: ButtonVariant::Ghost,
         };
@@ -161,6 +164,7 @@ impl AppLogic for PopoverDemo {
                         size: 13.0,
                         style: Style::default(),
                     },
+                    disabled_checkbox("Disable popover", s.disabled, Msg::SetDisabled),
                     Widget::popover(
                         s.open,
                         anchor,
@@ -169,7 +173,8 @@ impl AppLogic for PopoverDemo {
                         popover_style,
                         popup_style,
                     )
-                    .with_id(910),
+                    .with_id(910)
+                    .enabled(!s.disabled),
                     Widget::Text {
                         content: s.last_action.clone(),
                         color: None,
@@ -184,6 +189,13 @@ impl AppLogic for PopoverDemo {
     fn update(s: &mut PopoverDemoState, msg: Msg, _: &mut Clipboard) {
         match msg {
             Msg::ThemeChanged(theme) => s.theme = theme,
+            Msg::SetDisabled(disabled) => {
+                s.disabled = disabled;
+                if disabled {
+                    // Do not reopen a previously open popup on re-enable.
+                    s.open = false;
+                }
+            }
             Msg::Toggle => s.open = !s.open,
             Msg::Close => s.open = false,
             Msg::Pick(value) => {

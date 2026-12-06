@@ -262,7 +262,7 @@ fn find_nested_heading_offset<Msg>(
     entry_index: usize,
     visited_entries: &mut usize,
 ) -> Option<f32> {
-    match widget {
+    match widget.without_direction_provider() {
         Widget::Disabled { child } => {
             find_heading_offset(child, taffy, node, offset_y, entry_index, visited_entries)
         }
@@ -362,6 +362,7 @@ fn child_offset_y(
 }
 
 fn collect_entries_impl<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<TableOfContentsEntry>) {
+    let widget = widget.without_direction_provider();
     if let Widget::Heading { content, level, .. } = widget {
         entries.push(TableOfContentsEntry {
             title: content.clone(),
@@ -375,7 +376,9 @@ fn collect_entries_impl<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<TableOf
 
 fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<TableOfContentsEntry>) {
     match widget {
-        Widget::Disabled { child } => collect_entries_impl(child, entries),
+        Widget::Disabled { child } | Widget::DirectionProvider { child, .. } => {
+            collect_entries_impl(child, entries)
+        }
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             for child in children {
                 collect_entries_impl(child, entries);

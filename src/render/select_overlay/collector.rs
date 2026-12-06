@@ -8,6 +8,7 @@ use taffy::prelude::{NodeId, TaffyTree};
 
 use super::super::hit_test::{modal_card_rect, popover_rect};
 use crate::engine::widget_state::{PopoverState, WidgetState};
+use crate::i18n::LayoutDirection;
 use crate::input_state::InputWidgetState;
 use crate::layout::RutterContext;
 use crate::widget::Widget;
@@ -33,6 +34,7 @@ pub(crate) struct SelectOverlay<'a> {
 
 pub(crate) struct DropdownOverlay<'a> {
     pub(crate) id: u64,
+    pub(crate) direction: LayoutDirection,
     pub(crate) entries: Vec<DropdownMenuEntry<'a, ()>>,
     pub(crate) anchor: SkiaRect,
     pub(crate) visible_anchor: SkiaRect,
@@ -43,6 +45,7 @@ pub(crate) struct DropdownOverlay<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct DropdownTrigger {
     pub(crate) id: u64,
+    pub(crate) direction: LayoutDirection,
     pub(crate) anchor: SkiaRect,
     pub(crate) visible_anchor: SkiaRect,
     owner: OverlayOwner,
@@ -272,6 +275,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
     }
 
     fn visit(&mut self, widget: &'widget Widget<'entry, Msg>, node: NodeId, parent: Point) {
+        let widget = widget.without_direction_provider();
         let Some((absolute, size)) = self.node_frame(node, parent) else {
             return;
         };
@@ -302,9 +306,12 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
                 size,
                 node,
             ),
-            Widget::DropdownMenu { entries, .. } => {
-                self.capture_dropdown(widget, entries, absolute, size)
-            }
+            Widget::DropdownMenu { entries, .. } => self.capture_dropdown_at(
+                widget.resolved_id(&self.path).unwrap(),
+                entries,
+                SkiaRect::from_xywh(absolute.x, absolute.y, size.0, size.1),
+                node,
+            ),
             Widget::Avatar {
                 avatar,
                 entries: Some(entries),
@@ -313,7 +320,12 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
                 let bounds = crate::render::avatar::content_rect(self.taffy.layout(node).unwrap());
                 let anchor = crate::widgets::avatar::face_rect(bounds, avatar.diameter())
                     .with_offset(absolute);
-                self.capture_dropdown_at(widget.resolved_id(&self.path).unwrap(), entries, anchor);
+                self.capture_dropdown_at(
+                    widget.resolved_id(&self.path).unwrap(),
+                    entries,
+                    anchor,
+                    node,
+                );
             }
             Widget::Menubar { model, .. } => {
                 let owner = widget.resolved_id(&self.path).unwrap();
@@ -346,6 +358,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
                                 crate::widgets::menubar::menu_id(owner, menu.key()),
                                 menu.entries(),
                                 anchor.with_offset(absolute),
+                                node,
                             );
                         }
                     }
@@ -365,6 +378,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
                                 target_id(owner, model, slot.target),
                                 entries,
                                 anchor,
+                                node,
                             );
                         }
                     }
@@ -480,23 +494,12 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         });
     }
 
-    fn capture_dropdown(
-        &mut self,
-        widget: &Widget<'entry, Msg>,
-        entries: &[DropdownMenuEntry<'entry, Msg>],
-        absolute: Point,
-        size: (f32, f32),
-    ) {
-        let id = widget.resolved_id(&self.path).unwrap();
-        let anchor = SkiaRect::from_xywh(absolute.x, absolute.y, size.0, size.1);
-        self.capture_dropdown_at(id, entries, anchor);
-    }
-
     fn capture_dropdown_at(
         &mut self,
         id: u64,
         entries: &[DropdownMenuEntry<'entry, Msg>],
         anchor: SkiaRect,
+        node: NodeId,
     ) {
         if self.clip.is_some_and(|clip| !rects_overlap(anchor, clip)) {
             return;
@@ -504,8 +507,10 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         let visible_anchor = self
             .clip
             .map_or(anchor, |clip| intersect_rect(anchor, clip));
+        let direction = crate::render::node_layout_direction(self.taffy, node);
         self.dropdown_triggers.push(DropdownTrigger {
             id,
+            direction,
             anchor,
             visible_anchor,
             owner: self.active_owner,
@@ -518,6 +523,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
         }
         self.dropdowns.push(DropdownOverlay {
             id,
+            direction,
             entries: crate::widgets::dropdown_menu::display_entries(entries),
             anchor,
             visible_anchor,

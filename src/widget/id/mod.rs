@@ -181,6 +181,7 @@ impl WidgetIdVisitor {
     }
 
     fn visit<Msg>(&mut self, widget: &Widget<'_, Msg>) -> WidgetIdResult {
+        let widget = widget.without_direction_provider();
         if let Widget::Disabled { child } = widget {
             return self.visit(child);
         }

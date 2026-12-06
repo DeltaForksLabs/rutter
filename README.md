@@ -104,11 +104,42 @@ The framework is still evolving, but it already includes a broad set of widgets,
 - `Locale` infers `LayoutDirection::Rtl` for Arabic, Hebrew, Persian, Urdu, and other RTL scripts.
 - `AppLogic::locale()` drives the root Taffy layout direction without changing state/update/view flow.
 
+Use `Widget::direction_provider(direction, child)` or
+`child.with_direction(direction)` to override layout and text direction for a
+subtree. For example, in an RTL window a code or reference panel can retain LTR
+while its surrounding controls continue to follow the locale:
+
+```rust
+use rutter::{LayoutDirection, Widget};
+
+fn reference_panel<'a, Msg>(panel: Widget<'a, Msg>) -> Widget<'a, Msg> {
+    panel.with_direction(LayoutDirection::Ltr)
+}
+```
+
+The nearest provider wins. It does not change the locale, translations, widget
+IDs, or layout depth. Horizontal controls and menus use the direction of the
+owning widget, including when a menu opens outside that widget's bounds.
+Explicit physical edges, such as `DrawerSide::Left` and `DrawerSide::Right`,
+do not swap. `Widget::enabled(false)` remains independent of direction: disabled
+controls keep their accessible labels and values but cannot be activated.
+
+**Source compatibility:** Exhaustive matches on `Widget` must handle the new
+`Widget::DirectionProvider { direction, child }` variant. There are no new
+dependencies or data migrations.
+
 ## Project Status
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.53.0.** This version adds [Drawer](#drawer), a controlled
+**Current version: 0.54.0.** This version adds
+[`DirectionProvider`](#internationalization) for mixed LTR and RTL layouts and
+improves how widgets stop active interactions when disabled. Seven widget demos
+now expose interactive disabled states. Exhaustive matches on `Widget` must
+handle `Widget::DirectionProvider`. No new dependencies or stored-data
+migration are required.
+
+**Version 0.53.0** added [Drawer](#drawer), a controlled
 overlay that can open from any physical edge, dock flush, or float with rounded
 corners. It supports nesting, modal and non-modal interaction, and mouse and
 touch swipes with vertical snap points. Run `cargo run -- drawer` or
@@ -456,6 +487,11 @@ cargo run -- table_of_contents
 ```
 
 Every widget example starts in Dark mode and exposes an accessible SVG sun/moon toggle in the upper-right corner. Applications can preserve the static `theme()` API or implement `theme_for(state)` when the active palette depends on application state; opaque windows are cleared with the resolved `theme.surface` color.
+
+The `popover`, `scroll`, `table_of_contents`, `table`, `carousel`, `vlist`, and
+`vgrid` demos also have **Disable …** checkboxes. Uncheck them to restore
+interaction without clearing selections. In `vgrid`, **Disable first folder**
+keeps that folder visible but excludes it from new selections in the file explorer.
 
 The widget demos live in `examples/widgets` and exercise isolated widgets and interaction patterns. This directory is flat: each demo keeps its implementation and tests in the same file, with shared layout/theme modules and image assets alongside it. Complete applications and native integration fixtures each have their own directory under `examples/apps`, with a `main.rs` entry point and any companion modules/tests beside it; their Cargo example target names remain unchanged.
 

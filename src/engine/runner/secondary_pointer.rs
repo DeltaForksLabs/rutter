@@ -175,7 +175,7 @@ fn context_menu_open_message<A: AppLogic>(
 }
 
 pub(super) fn has_visible_blocking_overlay<Msg>(widget: &Widget<'_, Msg>) -> bool {
-    match widget {
+    match widget.without_direction_provider() {
         Widget::Modal { visible, .. } | Widget::Dialog { visible, .. } => *visible,
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             children.iter().any(has_visible_blocking_overlay)

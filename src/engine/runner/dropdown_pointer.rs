@@ -367,12 +367,10 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         let font_size = A::theme_for(&self.engine.app_state).font_body;
         let widget = A::view(&mut self.engine.app_state);
         validate_runtime_reconstruction(self.engine.widget_id_snapshot.as_ref(), &widget)?;
-        let mut contexts = Vec::new();
-        crate::render::collect_open_context_menus(
+        let contexts = crate::render::context_menu_overlay::collect_open_context_menus(
             &widget,
             &self.engine.widget_states,
-            &mut Vec::new(),
-            &mut contexts,
+            direction,
         );
         if !contexts.is_empty() {
             let font = crate::render::text::get_cached_font(
@@ -381,11 +379,11 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                 font_size,
             );
             let (hover, scroll) = crate::render::context_menu_overlay::context_cursor_targets(
-                &contexts, point, viewport, direction, &font,
+                &contexts, point, viewport, &font,
             );
             let previous_hover = previous_point.and_then(|previous| {
                 crate::render::context_menu_overlay::context_cursor_targets(
-                    &contexts, previous, viewport, direction, &font,
+                    &contexts, previous, viewport, &font,
                 )
                 .0
             });
@@ -406,9 +404,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             )),
         );
         Ok(DropdownCursorTargets {
-            hover: dropdown_menu_entry_hover_at(&overlays, point, viewport, direction),
+            hover: dropdown_menu_entry_hover_at(&overlays, point, viewport),
             previous_hover: None,
-            scroll: dropdown_menu_scroll_target_at(&overlays, point, viewport, direction),
+            scroll: dropdown_menu_scroll_target_at(&overlays, point, viewport),
         })
     }
 
@@ -490,17 +488,17 @@ mod tests {
         let entries = [crate::ContextMenuEntry::<()>::disabled("Locked")];
         let mut state = crate::dropdown_menu::DropdownMenuState::default();
         state.open_at_index(None);
-        let menus = [crate::render::ContextMenuOverlay {
+        let menus = [crate::render::context_menu_overlay::ContextMenuOverlay {
             id: 42,
             entries: &entries,
             anchor: skia_safe::Point::new(20.0, 20.0),
             state,
+            direction: crate::i18n::LayoutDirection::Ltr,
         }];
         let (hover, _) = crate::render::context_menu_overlay::context_cursor_targets(
             &menus,
             skia_safe::Point::new(40.0, 40.0),
             (500.0, 400.0),
-            crate::i18n::LayoutDirection::Ltr,
             &crate::render::text::get_cached_font(
                 &mut std::collections::HashMap::new(),
                 "sans-serif",

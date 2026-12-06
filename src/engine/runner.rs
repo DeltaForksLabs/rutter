@@ -55,6 +55,7 @@ use crate::render::select_overlay::collector::{
     collect_open_select_overlays,
 };
 use crate::render::select_overlay::hit_test_select_overlay;
+use crate::render::slider_track;
 use crate::text_controls::{TextControlNormalizer, TextControlPolicy};
 use crate::widget::{CustomPoint, CustomPointerEvent, CustomSize};
 
@@ -80,6 +81,8 @@ mod captured_search_tests;
 mod carousel_regressions;
 mod counter;
 mod custom;
+#[cfg(test)]
+mod direction_provider_tests;
 mod drawer;
 #[cfg(test)]
 mod drawer_tests;
@@ -347,6 +350,14 @@ fn is_activation_key(key: &Key) -> bool {
     matches!(key, Key::Named(NamedKey::Enter)) || matches!(key, Key::Character(ch) if ch == " ")
 }
 
+fn inline_arrow_forward(key: &Key, direction: LayoutDirection) -> Option<bool> {
+    match key {
+        Key::Named(NamedKey::ArrowLeft) => Some(direction == LayoutDirection::Rtl),
+        Key::Named(NamedKey::ArrowRight) => Some(direction == LayoutDirection::Ltr),
+        _ => None,
+    }
+}
+
 fn collect_toast_runtime_state(widget_states: &HashMap<u64, WidgetState>) -> (Vec<u64>, bool) {
     let mut expired_toasts = Vec::new();
     let mut has_active_timed_toasts = false;
@@ -405,6 +416,23 @@ pub fn snap_to_step(value: f32, min: f32, max: f32, step: f32) -> f32 {
     let decimals = (-step.log10().floor()).max(0.0) as i32;
     let factor = 10_f32.powi(decimals);
     (snapped * factor).round() / factor
+}
+
+fn slider_value_at(
+    cursor_x: f32,
+    track: (f32, f32),
+    min: f32,
+    max: f32,
+    step: f32,
+    direction: LayoutDirection,
+) -> Option<f32> {
+    let (track_left, track_width) = track;
+    if track_width <= 0.0 {
+        return None;
+    }
+    let offset = direction.inline_x(track_width, cursor_x - track_left, 0.0);
+    let norm = (offset / track_width).clamp(0.0, 1.0);
+    Some(snap_to_step(min + norm * (max - min), min, max, step))
 }
 
 fn wheel_deltas(delta: MouseScrollDelta, scale: f32) -> (f32, f32) {
@@ -530,8 +558,8 @@ fn next_clock_tick_at() -> Instant {
 }
 
 #[derive(Debug, Clone)]
-struct ScrollDrag {
-    id: u64,
+pub(super) struct ScrollDrag {
+    pub(super) id: u64,
     axis: ScrollbarAxis,
     reversed: bool,
     start_pointer: f32,
@@ -587,7 +615,6 @@ pub struct RutterRunner<A: AppLogic> {
     native_menus_unavailable: bool,
     cursor_pos: Point,
     cursor_physical: PhysicalPosition<f64>,
-    scroll_drag: Option<ScrollDrag>,
     virtual_multi_pointer_capture: Option<u64>,
     custom_pointer_capture: Option<custom::CustomPointerCapture>,
     pointer_region_capture: Option<pointer_region::PointerRegionCapture<A::Message>>,
@@ -626,7 +653,6 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             native_menus_unavailable: false,
             cursor_pos: Point::new(0.0, 0.0),
             cursor_physical: PhysicalPosition::new(0.0, 0.0),
-            scroll_drag: None,
             virtual_multi_pointer_capture: None,
             custom_pointer_capture: None,
             pointer_region_capture: None,
@@ -811,12 +837,25 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                     self.move_drawer_capture(PointerKind::Mouse, position);
                     return;
                 }
+                let was_scroll_dragging = self.engine.scroll_drag.is_some();
                 if let Err(error) = self.refresh_pointer_region_hover(false) {
                     self.terminate_for_error(el, error.into());
                     return;
                 }
 
-                if let Some(drag) = &self.scroll_drag {
+                if was_scroll_dragging {
+                    if self.engine.layout_dirty
+                        && let Err(error) = self.refresh_layout_before_keyboard_input()
+                    {
+                        self.terminate_for_error(el, error);
+                        return;
+                    }
+                    if self.engine.scroll_drag.is_none() {
+                        self.mouse_down = false;
+                        return;
+                    }
+                }
+                if let Some(drag) = &self.engine.scroll_drag {
                     let id = drag.id;
                     let pointer = match drag.axis {
                         ScrollbarAxis::Horizontal => self.cursor_pos.x,
@@ -1045,12 +1084,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                                     self.engine.image_cache.rich_text_renderer(),
                                 )),
                             );
-                            hit_test_dropdown_menu_overlay(
-                                &overlays,
-                                cursor,
-                                viewport_size,
-                                A::locale().direction(),
-                            )
+                            hit_test_dropdown_menu_overlay(&overlays, cursor, viewport_size)
                         } else {
                             None
                         };
@@ -1404,15 +1438,22 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                                     s.track_abs_x = abs_track_x;
                                     s.track_width = track_w;
                                 }
-                                let norm = ((cursor_x - abs_track_x) / track_w).clamp(0.0, 1.0);
-                                let val = snap_to_step(min + norm * (max - min), min, max, step);
                                 let cb = self
                                     .engine
                                     .runtime_caches
                                     .sliders
                                     .get(&id)
                                     .map(|s| s.on_change.clone());
-                                if let Some(cb) = cb {
+                                if let Some(cb) = cb
+                                    && let Some(val) = slider_value_at(
+                                        cursor_x,
+                                        (abs_track_x, track_w),
+                                        min,
+                                        max,
+                                        step,
+                                        self.engine.control_direction(id),
+                                    )
+                                {
                                     let msg = cb.call(val);
                                     A::update(
                                         &mut self.engine.app_state,
@@ -1671,7 +1712,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 };
                 self.dispatch_captured_custom_release();
                 self.end_virtual_multi_pointer_capture();
-                if self.scroll_drag.take().is_some()
+                if self.engine.scroll_drag.take().is_some()
                     || pointer_region_released
                     || selected_text_clicked
                 {
@@ -1728,7 +1769,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.pending_selected_text_drag = None;
                 self.counter_hold_repeat = None;
                 self.end_virtual_multi_pointer_capture();
-                self.scroll_drag = None;
+                self.engine.scroll_drag = None;
                 let had_slider_capture = self.engine.drag_slider_id.is_some();
                 self.engine.cancel_slider_drag();
                 let had_capture = self.pointer_region_capture.is_some() || had_slider_capture;
@@ -1744,7 +1785,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.pending_selected_text_drag = None;
                 self.counter_hold_repeat = None;
                 self.end_virtual_multi_pointer_capture();
-                self.scroll_drag = None;
+                self.engine.scroll_drag = None;
                 let had_slider_capture = self.engine.drag_slider_id.is_some();
                 self.engine.cancel_slider_drag();
                 let had_capture = self.pointer_region_capture.is_some() || had_slider_capture;
@@ -1906,7 +1947,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         self.engine.native_menu_layout = None;
         self.active_window_id = None;
         self.cancel_pointer_region_capture(crate::DragCancelReason::SurfaceClosed);
-        self.scroll_drag = None;
+        self.engine.scroll_drag = None;
         self.end_virtual_multi_pointer_capture();
         self.counter_hold_repeat = None;
         self.mouse_down = false;
@@ -2437,7 +2478,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         delta_y: f32,
         runtime: &super::CarouselRuntime<A::Message>,
     ) -> bool {
-        let delta = carousel_wheel_delta(delta_x, delta_y, A::locale().direction());
+        let delta = carousel_wheel_delta(delta_x, delta_y, self.engine.control_direction(id));
         self.engine
             .widget_states
             .get_mut(&id)
@@ -2446,6 +2487,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn scroll_vertical_target(&mut self, id: u64, delta_y: f32) -> bool {
+        if !self.engine.scroll_target_is_live(id) {
+            return false;
+        }
         if self.scroll_virtual_multi_target(id, delta_y) {
             return true;
         }
@@ -2537,17 +2581,17 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             self.engine.cancel_slider_drag();
             return Ok(());
         };
-        let (abs_x, track_w) = (frame.left + 16.0, frame.width() - 32.0);
-        if track_w <= 0.0 {
-            return Ok(());
-        }
-        let norm = ((cursor_x - abs_x) / track_w).clamp(0.0, 1.0);
-        let val = snap_to_step(
-            slider.min + norm * (slider.max - slider.min),
+        let (pad, track_width) = slider_track(frame.width());
+        let Some(val) = slider_value_at(
+            cursor_x,
+            (frame.left + pad, track_width),
             slider.min,
             slider.max,
             slider.step,
-        );
+            self.engine.control_direction(sid),
+        ) else {
+            return Ok(());
+        };
         let msg = slider.on_change.call(val);
         A::update(&mut self.engine.app_state, msg, &mut self.engine.clipboard);
         self.engine.layout_dirty = true;
@@ -2564,7 +2608,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             ScrollbarAxis::Horizontal => self.cursor_pos.x,
             ScrollbarAxis::Vertical => self.cursor_pos.y,
         } / self.engine.scale_factor;
-        self.scroll_drag = Some(ScrollDrag {
+        self.engine.scroll_drag = Some(ScrollDrag {
             id: hit.id,
             axis: hit.axis,
             reversed: hit.reversed,
@@ -2797,18 +2841,16 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         }
 
         if let Some(slider) = self.engine.runtime_caches.sliders.get(&fid).cloned() {
+            let step = slider.step.max(f32::EPSILON);
             let next_value = match key {
-                Key::Named(NamedKey::ArrowLeft) | Key::Named(NamedKey::ArrowDown) => {
-                    Some(slider.value - slider.step.max(f32::EPSILON))
-                }
-                Key::Named(NamedKey::ArrowRight) | Key::Named(NamedKey::ArrowUp) => {
-                    Some(slider.value + slider.step.max(f32::EPSILON))
-                }
+                Key::Named(NamedKey::ArrowDown) => Some(slider.value - step),
+                Key::Named(NamedKey::ArrowUp) => Some(slider.value + step),
                 Key::Named(NamedKey::Home) => Some(slider.min),
                 Key::Named(NamedKey::End) => Some(slider.max),
                 Key::Named(NamedKey::PageUp) => Some(slider.value + slider.step.max(1.0) * 10.0),
                 Key::Named(NamedKey::PageDown) => Some(slider.value - slider.step.max(1.0) * 10.0),
-                _ => None,
+                _ => inline_arrow_forward(key, self.engine.control_direction(fid))
+                    .map(|forward| slider.value + if forward { step } else { -step }),
             };
             if let Some(next_value) = next_value {
                 let snapped = snap_to_step(next_value, slider.min, slider.max, slider.step);
@@ -2890,17 +2932,16 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                 .cloned()
             && tab.tab_count > 0
         {
+            let previous = tab_item.index.saturating_sub(1);
+            let next = (tab_item.index + 1).min(tab.tab_count - 1);
             let next_index = match key {
-                Key::Named(NamedKey::ArrowLeft) | Key::Named(NamedKey::ArrowUp) => {
-                    Some(tab_item.index.saturating_sub(1))
-                }
-                Key::Named(NamedKey::ArrowRight) | Key::Named(NamedKey::ArrowDown) => {
-                    Some((tab_item.index + 1).min(tab.tab_count - 1))
-                }
+                Key::Named(NamedKey::ArrowUp) => Some(previous),
+                Key::Named(NamedKey::ArrowDown) => Some(next),
                 Key::Named(NamedKey::Home) => Some(0),
                 Key::Named(NamedKey::End) => Some(tab.tab_count - 1),
                 _ if is_activation_key(key) => Some(tab_item.index),
-                _ => None,
+                _ => inline_arrow_forward(key, self.engine.control_direction(tab_item.parent_id))
+                    .map(|forward| if forward { next } else { previous }),
             };
             if let Some(next_index) = next_index {
                 let next_focus_id = tab.focus_ids.get(next_index).copied().unwrap_or(fid);
@@ -3094,9 +3135,12 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             return false;
         };
         let current = self.carousel_current_index(id, &runtime);
-        let Some(next) =
-            carousel_key_index(key, current, runtime.item_count, A::locale().direction())
-        else {
+        let Some(next) = carousel_key_index(
+            key,
+            current,
+            runtime.item_count,
+            self.engine.control_direction(id),
+        ) else {
             return false;
         };
         self.dispatch_carousel_selection(id, next, &runtime);

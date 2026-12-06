@@ -10,7 +10,7 @@ pub(super) fn needs_item_layout<Msg>(widget: &crate::Widget<'_, Msg>) -> bool {
     // Only geometry-dependent Breadcrumbs and nested collections need an extra
     // metadata layout. Ordinary cells retain the existing lightweight traversal.
     use crate::Widget;
-    match widget {
+    match widget.without_direction_provider() {
         Widget::Breadcrumb { .. }
         | Widget::Menubar { .. }
         | Widget::Avatar { .. }

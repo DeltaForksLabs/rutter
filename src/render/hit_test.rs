@@ -16,6 +16,7 @@ use crate::i18n::LayoutDirection;
 use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
 use crate::render::RichTextResources;
 use crate::render::counter::{CounterSegment, counter_segment_at};
+use crate::render::{TabBarGeometry, node_layout_direction, slider_track};
 use crate::widget::drawer::{DrawerPanel, handle_rect};
 use crate::widget::{
     DialogAction, DialogPosition, POPOVER_GAP, POPOVER_VIEWPORT_MARGIN, Widget,
@@ -250,6 +251,7 @@ pub(crate) fn modal_card_rect(content_height: f32, viewport_size: (f32, f32)) ->
 ///
 /// This compatibility convenience API resolves its font for each call. Engine
 /// input paths use the internal retained-font API to share painting metrics.
+/// Owners without a direction provider use LTR here.
 pub fn hit_test_context_menu_overlay<Msg: Clone>(
     widget: &Widget<Msg>,
     mouse: Point,
@@ -279,11 +281,10 @@ pub(crate) fn hit_test_context_menu_overlay_with_direction<Msg: Clone>(
     direction: crate::i18n::LayoutDirection,
 ) -> Option<ContextMenuOverlayHit<Msg>> {
     use crate::widgets::dropdown_menu::{entries_at_level, point_to_entry};
-    let mut menus = Vec::new();
-    super::collect_open_context_menus(widget, widget_states, &mut Vec::new(), &mut menus);
+    let menus =
+        super::context_menu_overlay::collect_open_context_menus(widget, widget_states, direction);
     for menu in menus.iter().rev() {
-        let surfaces =
-            super::context_menu_overlay::context_surfaces(menu, viewport_size, direction, font);
+        let surfaces = super::context_menu_overlay::context_surfaces(menu, viewport_size, font);
         for surface in surfaces.iter().rev() {
             if !surface.rect.contains(mouse) {
                 continue;
@@ -376,6 +377,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
     any_open: &mut bool,
     resources: &HitTestContext<'_, '_>,
 ) -> Option<PopoverOverlayHit<Msg>> {
+    let widget = widget.without_direction_provider();
     let layout = taffy.layout(node_id).ok()?;
     let abs_pos = Point::new(abs.x + layout.location.x, abs.y + layout.location.y);
     match widget {
@@ -728,7 +730,8 @@ fn hit_test_impl<Msg: Clone>(
     path: &mut Vec<usize>,
     resources: &HitTestContext<'_, '_>,
 ) -> Option<HitResult<Msg>> {
-    if matches!(widget, Widget::Disabled { .. }) {
+    let widget = widget.without_direction_provider();
+    if widget.is_disabled() {
         return None;
     }
     let layout = taffy.layout(node_id).unwrap();
@@ -806,13 +809,11 @@ fn hit_test_impl<Msg: Clone>(
         }),
         Widget::Slider { min, max, step, .. } | Widget::SliderWith { min, max, step, .. } => {
             let resolved_id = widget.resolved_id(path).unwrap();
-            let pad = 16.0_f32;
-            let track_x = abs_pos.x + pad;
-            let track_w = layout.size.width - pad * 2.0;
+            let (pad, track_w) = slider_track(layout.size.width);
             Some(HitResult::SliderPress {
                 id: resolved_id,
                 cursor_x: mouse.x,
-                abs_track_x: track_x,
+                abs_track_x: abs_pos.x + pad,
                 track_w,
                 min: *min,
                 max: *max,
@@ -822,7 +823,11 @@ fn hit_test_impl<Msg: Clone>(
         Widget::Counter { .. } => {
             let id = widget.resolved_id(path).unwrap();
             let local = Point::new(mouse.x - abs_pos.x, mouse.y - abs_pos.y);
-            match counter_segment_at((layout.size.width, layout.size.height), local) {
+            match counter_segment_at(
+                (layout.size.width, layout.size.height),
+                local,
+                node_layout_direction(taffy, node_id),
+            ) {
                 CounterSegment::Decrement => Some(HitResult::CounterAdjust {
                     id,
                     increment: false,
@@ -1073,12 +1078,12 @@ fn hit_test_impl<Msg: Clone>(
             None
         }
         Widget::TabBar { tabs, .. } | Widget::TabBarWith { tabs, .. } => {
-            if tabs.is_empty() {
-                return None;
-            }
-            let tab_w = layout.size.width / tabs.len() as f32;
-            let idx = ((mouse.x - abs_pos.x) / tab_w).floor() as usize;
-            let idx = idx.min(tabs.len().saturating_sub(1));
+            let geometry = TabBarGeometry::new(
+                (layout.size.width, layout.size.height),
+                tabs.len(),
+                node_layout_direction(taffy, node_id),
+            );
+            let idx = geometry.index_at(mouse.x - abs_pos.x)?;
             Some(HitResult::TabPress {
                 id: widget.resolved_id(path).unwrap(),
                 focus_id: widget.tab_focus_id(path, idx).unwrap(),
@@ -1292,7 +1297,7 @@ fn hit_test_impl<Msg: Clone>(
             if let Some(index) = state.index_at(mouse.x - abs_pos.x, config, items.len(), direction)
                 && items
                     .build_item(index)
-                    .is_some_and(|item| matches!(item, Widget::Disabled { .. }))
+                    .is_some_and(|item| item.is_disabled())
             {
                 return None;
             }
@@ -1368,7 +1373,7 @@ fn hit_test_impl<Msg: Clone>(
             if index.is_some_and(|index| {
                 items
                     .build_item(index)
-                    .is_some_and(|item| matches!(item, Widget::Disabled { .. }))
+                    .is_some_and(|item| item.is_disabled())
             }) {
                 return None;
             }
@@ -1491,7 +1496,7 @@ fn hit_test_impl<Msg: Clone>(
             if index.is_some_and(|index| {
                 items
                     .build_item(index)
-                    .is_some_and(|item| matches!(item, Widget::Disabled { .. }))
+                    .is_some_and(|item| item.is_disabled())
             }) {
                 return None;
             }
@@ -1943,6 +1948,7 @@ pub(crate) fn collect_input_ids_at_path<Msg>(
 }
 
 fn collect_input_ids_impl<Msg>(widget: &Widget<Msg>, ids: &mut Vec<u64>, path: &mut Vec<usize>) {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Disabled { child } => collect_input_ids_impl(child, ids, path),
         Widget::TextInput { .. }
@@ -2016,6 +2022,7 @@ fn collect_stateful_ids_impl<Msg>(
     out: &mut Vec<(u64, &'static str)>,
     path: &mut Vec<usize>,
 ) {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Disabled { child } => collect_stateful_ids_impl(child, out, path),
         Widget::Slider { .. } | Widget::SliderWith { .. } => {
@@ -2295,6 +2302,7 @@ fn find_input_props_impl<Msg: Clone, Properties>(
     path: &mut Vec<usize>,
     extract: fn(&Widget<Msg>) -> Option<Properties>,
 ) -> Option<Properties> {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Disabled { .. } => None,
         Widget::TextInput { .. }
@@ -2397,6 +2405,7 @@ fn find_select_callback_impl<Msg: Clone, Callback>(
     path: &mut Vec<usize>,
     extract: fn(&Widget<Msg>) -> Option<Callback>,
 ) -> Option<Callback> {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Select { .. } | Widget::SelectWith { .. }
             if widget.resolved_id(path) == Some(target_id) =>
@@ -2488,6 +2497,7 @@ fn find_slider_callback_impl<Msg: Clone, Callback>(
     path: &mut Vec<usize>,
     extract: fn(&Widget<Msg>) -> Option<Callback>,
 ) -> Option<Callback> {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Disabled { .. } => None,
         Widget::Slider { .. } | Widget::SliderWith { .. }
@@ -2560,6 +2570,7 @@ fn find_vlist_props_impl<Msg>(
     target_id: u64,
     path: &mut Vec<usize>,
 ) -> Option<(f32, usize)> {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::VirtualList {
             item_height,
@@ -2655,6 +2666,7 @@ fn find_toast_dismiss_msg_impl<Msg: Clone>(
     target_id: u64,
     path: &mut Vec<usize>,
 ) -> Option<Msg> {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::Toast { on_dismiss, .. } if widget.resolved_id(path) == Some(target_id) => {
             on_dismiss.clone()
@@ -2732,6 +2744,7 @@ fn find_input_geometry_impl<Msg>(
     target_id: u64,
     path: &mut Vec<usize>,
 ) -> Option<InputGeometry> {
+    let widget = widget.without_direction_provider();
     match widget {
         Widget::TextInput { .. }
         | Widget::TextInputWith { .. }
@@ -2955,6 +2968,7 @@ fn find_context_menu_target_impl<Msg>(
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
 ) -> Option<ContextMenuTargetSearchResult> {
+    let widget = widget.without_direction_provider();
     let layout = taffy.layout(node_id).ok()?;
     let abs_pos = Point::new(abs.x + layout.location.x, abs.y + layout.location.y);
     let rect = SkiaRect::from_xywh(abs_pos.x, abs_pos.y, layout.size.width, layout.size.height);
@@ -3293,6 +3307,7 @@ fn find_scroll_focus_impl<Msg>(
     widget_states: &HashMap<u64, WidgetState>,
     path: &mut Vec<usize>,
 ) -> Option<ScrollFocusHit> {
+    let widget = widget.without_direction_provider();
     let layout = taffy.layout(node_id).ok()?;
     let abs_pos = Point::new(abs.x + layout.location.x, abs.y + layout.location.y);
     let rect = SkiaRect::from_xywh(abs_pos.x, abs_pos.y, layout.size.width, layout.size.height);
@@ -3594,6 +3609,7 @@ fn find_scrollbar_drag_hit_impl<Msg>(
     path: &mut Vec<usize>,
     blocked: &mut bool,
 ) -> Option<ScrollbarDragHit> {
+    let widget = widget.without_direction_provider();
     let layout = taffy.layout(node_id).ok()?;
     let abs_pos = Point::new(abs.x + layout.location.x, abs.y + layout.location.y);
     let rect = SkiaRect::from_xywh(abs_pos.x, abs_pos.y, layout.size.width, layout.size.height);
