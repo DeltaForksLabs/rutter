@@ -796,6 +796,11 @@ pub enum Widget<'a, Msg> {
         content: RichText<'a>,
         style: Style,
     },
+    /// An intrinsically sized, non-interactive keyboard key or chord.
+    Kbd {
+        keys: crate::Kbd<'a>,
+        style: Style,
+    },
     /// A compact, intrinsically measured native label or message-based action/link.
     Badge {
         id: u64,
@@ -851,6 +856,21 @@ pub enum Widget<'a, Msg> {
         state: InputState,
         error_msg: Option<String>,
         is_password: bool,
+    },
+    /// Native single-line input with a passive shortcut hint inside its trailing edge.
+    /// The hint does not register a binding or add a focus stop.
+    TextInputWithKbd {
+        id: u64,
+        model_value: Option<&'a str>,
+        on_change: fn(String) -> Msg,
+        on_submit: Option<Msg>,
+        style: Style,
+        label: &'a str,
+        placeholder: &'a str,
+        state: InputState,
+        error_msg: Option<String>,
+        is_password: bool,
+        keys: crate::Kbd<'a>,
     },
     /// Native single-line input with an owned change callback.
     TextInputWith {
@@ -1063,6 +1083,13 @@ pub enum Widget<'a, Msg> {
     Tooltip {
         child: Box<Widget<'a, Msg>>,
         text: &'a str,
+        style: Style,
+    },
+    /// A passive tooltip with text and keycaps; see [`Widget::tooltip_with_kbd`].
+    TooltipWithKbd {
+        child: Box<Widget<'a, Msg>>,
+        text: &'a str,
+        keys: crate::Kbd<'a>,
         style: Style,
     },
     Accordion {
@@ -1532,6 +1559,44 @@ impl<'a, Msg> Widget<'a, Msg> {
     /// ```
     pub fn rich_text(content: RichText<'a>, style: Style) -> Self {
         Self::RichText { content, style }
+    }
+
+    /// Displays a passive keycap. A long label may ellipsize visually, but its
+    /// full text remains available to assistive technology.
+    pub fn kbd(label: &'a str, style: Style) -> Self {
+        Self::Kbd {
+            keys: crate::Kbd::Key(label),
+            style,
+        }
+    }
+
+    /// Displays a passive chord in logical reading order (for example, `Ctrl` then `S`).
+    /// Keycaps wrap between labels if space is limited. The full chord is exposed
+    /// to assistive technology as one label, and no shortcut is registered.
+    pub fn kbd_group(labels: &'a [&'a str], style: Style) -> Self {
+        Self::Kbd {
+            keys: crate::Kbd::Group(labels),
+            style,
+        }
+    }
+
+    /// Centers supplemental content beside a field in a [`Widget::Row`]. Put
+    /// it before or after the field for logical start or end placement. A Kbd
+    /// child is a passive label; the field keeps its own focus, value and ID.
+    /// Use the row's gap to separate the addon from the field.
+    pub fn input_group_addon(child: Self, mut style: Style) -> Self {
+        style
+            .align_items
+            .get_or_insert(taffy::prelude::AlignItems::Center);
+        style
+            .justify_content
+            .get_or_insert(taffy::prelude::JustifyContent::Center);
+        Self::Container {
+            child: Box::new(child),
+            style,
+            color: None,
+            radius: 0.0,
+        }
     }
 
     /// Creates a passive badge unless the model specifies `on_press` or `on_follow`.
@@ -2553,6 +2618,26 @@ impl<'a, Msg> Widget<'a, Msg> {
         }
     }
 
+    /// Shows a passive tooltip when an enabled child is hovered or directly focused.
+    ///
+    /// Text and key labels are added to the child's accessible description where
+    /// it exposes accessibility nodes. The tooltip does not take focus, handle
+    /// pointer input, or register a shortcut. Long text may ellipsize visually,
+    /// and the popup is hidden when it cannot fit above or below the anchor.
+    pub fn tooltip_with_kbd(
+        child: Widget<'a, Msg>,
+        text: &'a str,
+        keys: crate::Kbd<'a>,
+        style: Style,
+    ) -> Self {
+        Self::TooltipWithKbd {
+            child: Box::new(child),
+            text,
+            keys,
+            style,
+        }
+    }
+
     /// Wraps a child with a right-click menu anchored at the pointer position.
     ///
     /// Entries and labels remain borrowed. Enabled submenus open on hover or
@@ -3248,6 +3333,7 @@ impl<'a, Msg> Widget<'a, Msg> {
         match self {
             Self::DirectionProvider { child, .. } => child.assign_raw_id(id),
             Self::TextInput { id: slot, .. }
+            | Self::TextInputWithKbd { id: slot, .. }
             | Self::Badge { id: slot, .. }
             | Self::Avatar { id: slot, .. }
             | Self::AvatarGroup { id: slot, .. }
@@ -3364,10 +3450,15 @@ impl<'a, Msg> Widget<'a, Msg> {
                 id,
                 is_password: true,
                 ..
-            } => (Some(*id), WidgetIdTag::TextInput, "PasswordTextInput"),
-            Self::TextInput { id, .. } | Self::TextInputWith { id, .. } => {
-                (Some(*id), WidgetIdTag::TextInput, "TextInput")
             }
+            | Self::TextInputWithKbd {
+                id,
+                is_password: true,
+                ..
+            } => (Some(*id), WidgetIdTag::TextInput, "PasswordTextInput"),
+            Self::TextInput { id, .. }
+            | Self::TextInputWith { id, .. }
+            | Self::TextInputWithKbd { id, .. } => (Some(*id), WidgetIdTag::TextInput, "TextInput"),
             Self::TextArea { id, .. } | Self::TextAreaWith { id, .. } => {
                 (Some(*id), WidgetIdTag::TextArea, "TextArea")
             }
@@ -3467,6 +3558,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             }
             Self::TextInput { .. }
             | Self::TextInputWith { .. }
+            | Self::TextInputWithKbd { .. }
             | Self::TextArea { .. }
             | Self::TextAreaWith { .. }
             | Self::SearchBar { .. }

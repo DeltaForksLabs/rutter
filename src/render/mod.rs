@@ -21,6 +21,7 @@ pub mod hit_test;
 pub mod image;
 mod image_cache;
 mod image_headers;
+pub(crate) mod kbd;
 pub(crate) mod menu_row;
 mod menubar;
 mod overlay_canvas;
@@ -29,6 +30,7 @@ pub mod pipeline;
 pub(crate) mod rich_text;
 pub(crate) mod search_overlay;
 pub(crate) mod select_overlay;
+mod shortcut_tooltip;
 mod svg;
 mod table;
 mod table_of_contents;
@@ -737,6 +739,7 @@ fn draw_popover_overlays<'w, Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. } => {
             if let Some(child_node) = taffy
@@ -1005,6 +1008,7 @@ fn collect_visible_toasts<'w, Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. } => {
@@ -1489,13 +1493,13 @@ fn draw_widgets_impl<'w, Msg>(
                 table_id,
             );
         }
-        Widget::Tooltip { child, text, .. } => {
-            let ids = taffy.children(node).unwrap();
+        Widget::Tooltip { child, text, .. } | Widget::TooltipWithKbd { child, text, .. } => {
+            let child_node = taffy.children(node).unwrap()[0];
             path.push(0);
             draw_widgets_impl(
                 canvas,
                 taffy,
-                ids[0],
+                child_node,
                 child,
                 fs,
                 swash,
@@ -1513,11 +1517,42 @@ fn draw_widgets_impl<'w, Msg>(
                 scale,
                 path,
             );
-            path.pop();
-            let rect = SkiaRect::from_xywh(0.0, 0.0, size.0, size.1);
-            if rect.contains(local_mouse) {
-                draw_tooltip_popup(canvas, text, local_mouse, font_cache, theme);
+            match widget {
+                Widget::Tooltip { .. } => {
+                    let rect = SkiaRect::from_xywh(0.0, 0.0, size.0, size.1);
+                    if rect.contains(local_mouse) {
+                        draw_tooltip_popup(canvas, text, local_mouse, font_cache, theme);
+                    }
+                }
+                Widget::TooltipWithKbd { keys, .. }
+                    if shows_interaction_effects && !child.is_disabled() =>
+                {
+                    let focused = focused_id.is_some()
+                        && focused_id == child.without_direction_provider().keyboard_focus_id(path);
+                    let layout = taffy.layout(child_node).unwrap();
+                    let anchor = SkiaRect::from_xywh(
+                        layout.location.x,
+                        layout.location.y,
+                        layout.size.width,
+                        layout.size.height,
+                    );
+                    if let Some(anchor) =
+                        shortcut_tooltip::Anchor::visible(canvas, anchor, local_mouse, focused)
+                    {
+                        shortcut_tooltip::draw(
+                            canvas,
+                            image_cache.rich_text_renderer(),
+                            anchor,
+                            text,
+                            *keys,
+                            node_layout_direction(taffy, node),
+                            theme,
+                        );
+                    }
+                }
+                _ => {}
             }
+            path.pop();
         }
         Widget::ContextMenu { child, .. } => {
             let ids = taffy.children(node).unwrap();
@@ -1659,29 +1694,44 @@ fn draw_widgets_impl<'w, Msg>(
             error_msg,
             is_password,
             ..
-        } => draw_text_input(TextInputRenderInput {
-            canvas,
-            paragraph_renderer: image_cache.rich_text_renderer(),
-            fs,
-            swash,
-            font_cache,
-            text_cache,
-            theme,
-            scale,
-            size,
-            is_focused,
+        }
+        | Widget::TextInputWithKbd {
             label,
             placeholder,
-            state: *state,
-            error_msg: error_msg.as_deref(),
-            is_password: *is_password,
-            input_state: input_states.get(&resolved_id.unwrap()),
-            cursor_visible,
-            shows_interaction_effects,
-            is_multiline: false,
-            leading_text_inset: 0.0,
-            direction: node_layout_direction(taffy, node),
-        }),
+            state,
+            error_msg,
+            is_password,
+            ..
+        } => {
+            let input = TextInputRenderInput {
+                canvas,
+                paragraph_renderer: image_cache.rich_text_renderer(),
+                fs,
+                swash,
+                font_cache,
+                text_cache,
+                theme,
+                scale,
+                size,
+                is_focused,
+                label,
+                placeholder,
+                state: *state,
+                error_msg: error_msg.as_deref(),
+                is_password: *is_password,
+                input_state: input_states.get(&resolved_id.unwrap()),
+                cursor_visible,
+                shows_interaction_effects,
+                is_multiline: false,
+                leading_text_inset: 0.0,
+                direction: node_layout_direction(taffy, node),
+            };
+            if let Widget::TextInputWithKbd { keys, .. } = widget {
+                draw_text_input_with_kbd(input, *keys);
+            } else {
+                draw_text_input(input);
+            }
+        }
         Widget::ComboBox {
             label,
             placeholder,
@@ -2025,6 +2075,9 @@ fn draw_widgets_impl<'w, Msg>(
                     },
                 );
             }
+        }
+        Widget::Kbd { keys, .. } => {
+            draw_kbd_content(canvas, taffy, node, *keys, image_cache, theme)
         }
         Widget::Select {
             options,
@@ -3266,6 +3319,25 @@ fn draw_combo_toggle(canvas: &Canvas, body: SkiaRect, theme: &Theme, open: bool)
 
 fn draw_text_input(input: TextInputRenderInput<'_>) {
     draw_text_input_with_width(input, None);
+}
+
+fn draw_text_input_with_kbd(mut input: TextInputRenderInput<'_>, keys: crate::Kbd<'_>) {
+    let body =
+        crate::layout::field::FieldInsets::new(input.label, input.error_msg).body(input.size);
+    let Some(hint) = kbd::FieldKeyHint::new(
+        input.paragraph_renderer,
+        keys,
+        input.direction,
+        (body.width(), body.height()),
+        input.theme.spacing,
+    ) else {
+        draw_text_input(input);
+        return;
+    };
+    let (canvas, renderer, theme) = (input.canvas, input.paragraph_renderer, input.theme);
+    input.leading_text_inset = hint.leading_text_inset;
+    draw_text_input_with_width(input, Some(hint.text_width));
+    hint.paint(canvas, renderer, (body.left, body.top), theme);
 }
 
 fn draw_text_input_with_width(input: TextInputRenderInput<'_>, content_width: Option<f32>) {
@@ -4534,6 +4606,38 @@ fn draw_plain_text_content(
         color,
         direction,
     );
+    canvas.restore();
+}
+
+fn draw_kbd_content(
+    canvas: &Canvas,
+    taffy: &TaffyTree<RutterContext>,
+    node: NodeId,
+    keys: crate::Kbd<'_>,
+    image_cache: &ImageRenderCache,
+    theme: &Theme,
+) {
+    let layout = taffy.layout(node).unwrap();
+    let bounds = SkiaRect::from_xywh(
+        layout.border.left + layout.padding.left,
+        layout.border.top + layout.padding.top,
+        layout.content_box_width() - layout.scrollbar_size.width,
+        layout.content_box_height() - layout.scrollbar_size.height,
+    );
+    if bounds.is_empty() {
+        return;
+    }
+    let direction = node_layout_direction(taffy, node);
+    let renderer = image_cache.rich_text_renderer();
+    // Plan at the same precision as layout so a rounded width cannot change
+    // the wrap threshold. Clip to the final, rounded allocation when painting.
+    let unrounded = taffy.unrounded_layout(node);
+    let max_width = unrounded.content_box_width() - unrounded.scrollbar_size.width;
+    let keycaps = kbd::KbdLayout::new(renderer, keys, direction, max_width);
+    let start = direction.inline_x(bounds.width(), 0.0, keycaps.width);
+    canvas.save();
+    canvas.clip_rect(bounds, None, false);
+    keycaps.paint(canvas, renderer, (bounds.left + start, bounds.top), theme);
     canvas.restore();
 }
 

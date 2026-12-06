@@ -52,6 +52,9 @@ impl FieldInsets {
             | Widget::TextInputWith {
                 label, error_msg, ..
             }
+            | Widget::TextInputWithKbd {
+                label, error_msg, ..
+            }
             | Widget::TextAreaWith {
                 label, error_msg, ..
             } => Self::new(label, error_msg.as_deref()),

@@ -281,6 +281,7 @@ fn find_nested_heading_offset<Msg>(
         | Widget::PointerRegionWith { child, .. }
         | Widget::ButtonContent { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. } => {
             find_single_heading_offset(child, taffy, node, offset_y, entry_index, visited_entries)
         }
@@ -389,6 +390,7 @@ fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<Table
         | Widget::PointerRegionWith { child, .. }
         | Widget::ButtonContent { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. } => collect_entries_impl(child, entries),
         Widget::Accordion {
             expanded: true,
@@ -416,6 +418,7 @@ fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<Table
         | Widget::Heading { .. }
         | Widget::Text { .. }
         | Widget::RichText { .. }
+        | Widget::Kbd { .. }
         | Widget::Badge { .. }
         | Widget::Avatar { .. }
         | Widget::AvatarGroup { .. }
@@ -423,6 +426,7 @@ fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<Table
         | Widget::Button { .. }
         | Widget::TextInput { .. }
         | Widget::TextInputWith { .. }
+        | Widget::TextInputWithKbd { .. }
         | Widget::TextArea { .. }
         | Widget::TextAreaWith { .. }
         | Widget::SearchBar { .. }

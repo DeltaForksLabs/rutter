@@ -509,6 +509,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. } => {
             let ids = taffy.children(node_id).ok()?;
@@ -754,6 +755,7 @@ fn hit_test_impl<Msg: Clone>(
         }),
         Widget::TextInput { .. }
         | Widget::TextInputWith { .. }
+        | Widget::TextInputWithKbd { .. }
         | Widget::TextArea { .. }
         | Widget::TextAreaWith { .. }
         | Widget::SearchBar { .. }
@@ -985,7 +987,7 @@ fn hit_test_impl<Msg: Clone>(
             widget_states,
             path,
         ),
-        Widget::Tooltip { child, .. } => {
+        Widget::Tooltip { child, .. } | Widget::TooltipWithKbd { child, .. } => {
             let ids = taffy.children(node_id).unwrap();
             path.push(0);
             let result = hit_test_impl(
@@ -1953,6 +1955,7 @@ fn collect_input_ids_impl<Msg>(widget: &Widget<Msg>, ids: &mut Vec<u64>, path: &
         Widget::Disabled { child } => collect_input_ids_impl(child, ids, path),
         Widget::TextInput { .. }
         | Widget::TextInputWith { .. }
+        | Widget::TextInputWithKbd { .. }
         | Widget::TextArea { .. }
         | Widget::TextAreaWith { .. }
         | Widget::SearchBar { .. }
@@ -1972,6 +1975,7 @@ fn collect_input_ids_impl<Msg>(widget: &Widget<Msg>, ids: &mut Vec<u64>, path: &
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
@@ -2170,7 +2174,8 @@ fn collect_stateful_ids_impl<Msg>(
         | Widget::Container { child, .. }
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
-        | Widget::Tooltip { child, .. } => {
+        | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. } => {
             path.push(0);
             collect_stateful_ids_impl(child, out, path);
             path.pop();
@@ -2203,6 +2208,12 @@ pub fn find_input_props<Msg: Clone>(
     let mut path = Vec::new();
     find_input_props_impl(widget, target_id, &mut path, |widget| match widget {
         Widget::TextInput {
+            on_change,
+            on_submit,
+            is_password,
+            ..
+        }
+        | Widget::TextInputWithKbd {
             on_change,
             on_submit,
             is_password,
@@ -2260,6 +2271,12 @@ pub fn find_input_props_with<Msg: Clone>(
             on_submit,
             is_password,
             ..
+        }
+        | Widget::TextInputWithKbd {
+            on_change,
+            on_submit,
+            is_password,
+            ..
         } => Some((
             crate::ChangeCallback::from_function(*on_change),
             on_submit.clone(),
@@ -2307,6 +2324,7 @@ fn find_input_props_impl<Msg: Clone, Properties>(
         Widget::Disabled { .. } => None,
         Widget::TextInput { .. }
         | Widget::TextInputWith { .. }
+        | Widget::TextInputWithKbd { .. }
         | Widget::TextArea { .. }
         | Widget::TextAreaWith { .. }
         | Widget::SearchBar { .. }
@@ -2333,6 +2351,7 @@ fn find_input_props_impl<Msg: Clone, Properties>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
@@ -2427,6 +2446,7 @@ fn find_select_callback_impl<Msg: Clone, Callback>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
@@ -2521,6 +2541,7 @@ fn find_slider_callback_impl<Msg: Clone, Callback>(
         | Widget::PointerRegionWith { child, .. }
         | Widget::ButtonContent { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
@@ -2617,6 +2638,7 @@ fn find_vlist_props_impl<Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
@@ -2686,6 +2708,7 @@ fn find_toast_dismiss_msg_impl<Msg: Clone>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
@@ -2748,6 +2771,7 @@ fn find_input_geometry_impl<Msg>(
     match widget {
         Widget::TextInput { .. }
         | Widget::TextInputWith { .. }
+        | Widget::TextInputWithKbd { .. }
         | Widget::TextArea { .. }
         | Widget::TextAreaWith { .. }
         | Widget::SearchBar { .. }
@@ -2797,6 +2821,7 @@ fn find_input_geometry_impl<Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::Accordion { child, .. }
@@ -3036,6 +3061,7 @@ fn find_context_menu_target_impl<Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ScrollView { child, .. } => {
             let ids = taffy.children(node_id).ok()?;
             if ids.is_empty() {
@@ -3415,6 +3441,7 @@ fn find_scroll_focus_impl<Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
@@ -3857,6 +3884,7 @@ fn find_scrollbar_drag_hit_impl<Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. } => {
             let ids = taffy.children(node_id).ok()?;
             if ids.is_empty() {

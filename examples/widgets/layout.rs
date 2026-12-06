@@ -10,6 +10,15 @@ pub(super) const PAGE_TOP: f32 = spacing::LG + THEME_BUTTON_SIZE + spacing::MD;
 /// the root. Documents retain intrinsic height; short windows scroll the page
 /// instead of compressing field bodies. The header action has its own safe row.
 pub(super) fn page<'a, Message>(title: &str, view: Widget<'a, Message>) -> Widget<'a, Message> {
+    page_with_document_gutter(title, view, 0.0)
+}
+
+/// Reserves space inside the document for the viewport's physical right scrollbar.
+pub(super) fn page_with_document_gutter<'a, Message>(
+    title: &str,
+    view: Widget<'a, Message>,
+    right_gutter: f32,
+) -> Widget<'a, Message> {
     let Widget::Column {
         children,
         mut style,
@@ -87,7 +96,10 @@ pub(super) fn page<'a, Message>(title: &str, view: Widget<'a, Message>) -> Widge
         width: Dimension::percent(1.0),
         height: Dimension::auto(),
     };
-    style.padding = Rect::zero();
+    style.padding = Rect {
+        right: LengthPercentage::length(right_gutter),
+        ..Rect::zero()
+    };
     style.flex_grow = 0.0;
     style.flex_shrink = 0.0;
     style.justify_content = Some(JustifyContent::FlexStart);
@@ -227,9 +239,11 @@ pub(super) mod test_support {
 
     use cosmic_text::{FontSystem, SwashCache};
     use rutter::engine::widget_state::ScrollState;
-    use rutter::layout::{RutterContext, build_taffy_tree, compute_layout};
+    use rutter::layout::{
+        RutterContext, build_taffy_tree, build_taffy_tree_with_direction, compute_layout,
+    };
     use rutter::render::{RichTextRenderer, draw_widgets, text::TextBufferCache};
-    use rutter::{AppLogic, HeadingLevel, Theme, Widget, WidgetIdSnapshot};
+    use rutter::{AppLogic, HeadingLevel, LayoutDirection, Theme, Widget, WidgetIdSnapshot};
     use skia_safe::{Point, Rect as Bounds, surfaces};
     use taffy::prelude::*;
     use winit::dpi::PhysicalSize;
@@ -243,6 +257,15 @@ pub(super) mod test_support {
     }
 
     pub(crate) fn assert_page<Message>(view: &Widget<'_, Message>, fonts: &Fonts, name: &str) {
+        assert_page_with_direction(view, fonts, name, LayoutDirection::Ltr);
+    }
+
+    pub(crate) fn assert_page_with_direction<Message>(
+        view: &Widget<'_, Message>,
+        fonts: &Fonts,
+        name: &str,
+        direction: LayoutDirection,
+    ) {
         WidgetIdSnapshot::capture(view).unwrap_or_else(|error| panic!("{name}: {error:?}"));
         let Widget::Column { children, .. } = view else {
             panic!("{name}: page root")
@@ -260,7 +283,13 @@ pub(super) mod test_support {
             .expect("page must expose a scroll viewport");
         for (width, height) in [(800, 700), (320, 700), (800, 260), (320, 260)] {
             let mut tree = TaffyTree::new();
-            let root = build_taffy_tree(&mut tree, view, fonts.clone(), &HashMap::new());
+            let root = build_taffy_tree_with_direction(
+                &mut tree,
+                view,
+                fonts.clone(),
+                &HashMap::new(),
+                direction,
+            );
             compute_layout(
                 &mut tree,
                 root,
@@ -305,10 +334,13 @@ pub(super) mod test_support {
             let mut headings = Vec::new();
             inspect(view, &tree, root, Point::default(), &mut headings, name);
             let title = headings.first().expect("every page needs a semantic H1");
-            assert!(
-                (title.left - viewport.left).abs() <= 1.0,
-                "{name}: title start edge"
-            );
+            let title_inset = match direction {
+                LayoutDirection::Ltr => title.left - viewport.left,
+                LayoutDirection::Rtl => {
+                    viewport.right - tree.layout(document_node).unwrap().padding.right - title.right
+                }
+            };
+            assert!(title_inset.abs() <= 1.0, "{name}: title start edge");
             assert!(
                 title.top >= viewport.top && title.bottom > title.top,
                 "{name}: title allocation"
@@ -390,6 +422,12 @@ pub(super) mod test_support {
                 error_msg,
                 ..
             }
+            | Widget::TextInputWithKbd {
+                style,
+                label,
+                error_msg,
+                ..
+            }
             | Widget::TextArea {
                 style,
                 label,
@@ -434,10 +472,11 @@ pub(super) mod test_support {
             | Widget::ButtonContent { child, .. }
             | Widget::PointerRegion { child, .. }
             | Widget::ContextMenu { child, .. }
-            | Widget::Tooltip { child, .. } => {
+            | Widget::Tooltip { child, .. }
+            | Widget::TooltipWithKbd { child, .. } => {
                 inspect(child, tree, nodes[0], origin, headings, name);
             }
-            Widget::Disabled { child } => inspect(
+            Widget::Disabled { child } | Widget::DirectionProvider { child, .. } => inspect(
                 child,
                 tree,
                 node,

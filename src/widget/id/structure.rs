@@ -11,6 +11,7 @@ pub(crate) enum WidgetStructureKind {
     Spacer,
     Divider,
     Text,
+    Kbd,
     Heading,
     Image,
     Button,
@@ -82,6 +83,7 @@ impl WidgetStructureKind {
             Self::Spacer => "Spacer",
             Self::Divider => "Divider",
             Self::Text => "Text",
+            Self::Kbd => "Kbd",
             Self::Heading => "Heading",
             Self::Image => "Image",
             Self::Button => "Button",
@@ -156,6 +158,7 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         Widget::Spacer { .. } => Kind::Spacer,
         Widget::Divider { .. } => Kind::Divider,
         Widget::Text { .. } | Widget::RichText { .. } => Kind::Text,
+        Widget::Kbd { .. } => Kind::Kbd,
         Widget::Badge { .. } => Kind::Badge,
         Widget::Avatar { .. } => Kind::Avatar,
         Widget::AvatarGroup { .. } => Kind::AvatarGroup,
@@ -168,8 +171,13 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         }
         | Widget::TextInputWith {
             is_password: true, ..
+        }
+        | Widget::TextInputWithKbd {
+            is_password: true, ..
         } => Kind::PasswordInput,
-        Widget::TextInput { .. } | Widget::TextInputWith { .. } => Kind::TextInput,
+        Widget::TextInput { .. }
+        | Widget::TextInputWith { .. }
+        | Widget::TextInputWithKbd { .. } => Kind::TextInput,
         Widget::TextArea { .. } | Widget::TextAreaWith { .. } => Kind::TextArea,
         Widget::SearchBar { .. } | Widget::SearchBarWith { .. } => Kind::SearchBar,
         Widget::ComboBox { .. } | Widget::ComboBoxWith { .. } => Kind::ComboBox,
@@ -195,7 +203,7 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         }
         Widget::TableOfContents { .. } => Kind::TableOfContents,
         Widget::Table { .. } => Kind::Table,
-        Widget::Tooltip { .. } => Kind::Tooltip,
+        Widget::Tooltip { .. } | Widget::TooltipWithKbd { .. } => Kind::Tooltip,
         Widget::Accordion { expanded: true, .. } => Kind::AccordionExpanded,
         Widget::Accordion { .. } => Kind::AccordionCollapsed,
         Widget::TabBar { .. } | Widget::TabBarWith { .. } => Kind::TabBar,

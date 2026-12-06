@@ -483,6 +483,7 @@ impl InteractiveItemEligibility<'_> {
             | Widget::ScrollView { child, .. }
             | Widget::TableOfContents { child, .. }
             | Widget::Tooltip { child, .. }
+            | Widget::TooltipWithKbd { child, .. }
             | Widget::PointerRegion { child, .. }
             | Widget::PointerRegionWith { child, .. }
             | Widget::ButtonContent { child, .. }

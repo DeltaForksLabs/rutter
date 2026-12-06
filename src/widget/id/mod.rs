@@ -206,6 +206,7 @@ impl WidgetIdVisitor {
             | Widget::ScrollView { child, .. }
             | Widget::TableOfContents { child, .. }
             | Widget::Tooltip { child, .. }
+            | Widget::TooltipWithKbd { child, .. }
             | Widget::Accordion { child, .. }
             | Widget::Modal { child, .. }
             | Widget::Drawer { child, .. }
@@ -279,6 +280,7 @@ impl WidgetIdVisitor {
             Widget::Text { .. } | Widget::RichText { .. } | Widget::Heading { .. } => {
                 "AccessibilityText"
             }
+            Widget::Kbd { .. } => "AccessibilityKbd",
             Widget::Image { .. } => "AccessibilityImage",
             _ => return Ok(()),
         };

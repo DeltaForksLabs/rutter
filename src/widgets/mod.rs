@@ -13,6 +13,7 @@ pub mod combo_box;
 pub(crate) mod counter;
 pub mod dropdown_menu;
 pub mod dynamic_island;
+pub(crate) mod kbd;
 pub mod menubar;
 pub mod rich_text;
 pub mod search;

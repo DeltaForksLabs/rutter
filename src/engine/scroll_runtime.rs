@@ -366,7 +366,9 @@ impl GeometryPass<'_> {
                     .child(child, self.first(node)?, absolute, clip, visible, 0)
                     .or(target);
             }
-            Widget::Tooltip { child, .. } | Widget::ContextMenu { child, .. } => {
+            Widget::Tooltip { child, .. }
+            | Widget::TooltipWithKbd { child, .. }
+            | Widget::ContextMenu { child, .. } => {
                 target = self
                     .child(child, self.first(node)?, absolute, clip, visible, 0)
                     .or(target);
@@ -550,7 +552,7 @@ impl GeometryPass<'_> {
         // geometry. Their text measurement belongs to layout/paint, not this pass.
         if matches!(
             item.without_direction_provider(),
-            Widget::Text { .. } | Widget::RichText { .. }
+            Widget::Text { .. } | Widget::RichText { .. } | Widget::Kbd { .. }
         ) {
             return None;
         }
@@ -622,6 +624,7 @@ impl GeometryPass<'_> {
             widget,
             Widget::TextInput { .. }
                 | Widget::TextInputWith { .. }
+                | Widget::TextInputWithKbd { .. }
                 | Widget::TextArea { .. }
                 | Widget::TextAreaWith { .. }
                 | Widget::SearchBar { .. }

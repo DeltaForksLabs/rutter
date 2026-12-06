@@ -37,6 +37,8 @@
 //   cargo run -- tabs
 //   cargo run -- table
 //   cargo run -- table_of_contents
+//   cargo run -- kbd
+//   cargo run -- kbd_rtl
 //   cargo run -- text_area
 //   cargo run -- text_input
 //   cargo run -- time
@@ -90,6 +92,8 @@ fn main() {
         "tabs" => widget_examples::tab_demo::run(),
         "table" => widget_examples::table_demo::run(),
         "table_of_contents" => widget_examples::table_of_contents_demo::run(),
+        "kbd" => widget_examples::kbd_demo::run(),
+        "kbd_rtl" => widget_examples::kbd_demo::run_rtl(),
         "text_area" => widget_examples::text_area_demo::run(),
         "text_input" => widget_examples::text_input_demo::run(),
         "time" => widget_examples::time_demo::run(),

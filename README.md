@@ -132,7 +132,11 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.54.0.** This version adds
+**Current version: 0.55.0.** This version adds [Kbd](#keyboard-keycaps-kbd)
+for passive shortcut hints, including inside text fields, buttons, and tooltips.
+Try `cargo run -- kbd` or `cargo run -- kbd_rtl`.
+
+**Version 0.54.0** added
 [`DirectionProvider`](#internationalization) for mixed LTR and RTL layouts and
 improves how widgets stop active interactions when disabled. Seven widget demos
 now expose interactive disabled states. Exhaustive matches on `Widget` must
@@ -1549,6 +1553,63 @@ constrained mixed-script labels and a passive badge inside a button.
 `RutterContext::Badge` variants require downstream exhaustive matches to add an
 arm. Existing identity tags are unchanged; Badge appends a new tag. No new
 `WidgetState` variant, dependencies, lockfile changes or data migration are needed.
+
+### Keyboard Keycaps (Kbd)
+
+Use `Widget::kbd(label, style)` for one keycap and `Widget::kbd_group(labels,
+style)` for a chord. Pass labels in logical order; the widget does not parse
+strings into individual keys, detect the keyboard layout or register a shortcut.
+Use [`AppLogic::shortcut`](#surface-local-keyboard-shortcuts) to bind an
+application action.
+
+```rust
+use rutter::{Kbd, Widget};
+use taffy::prelude::Style;
+
+let escape: Widget<'_, ()> = Widget::kbd("Esc", Style::default());
+let save: Widget<'_, ()> = Widget::kbd_group(&["Ctrl", "S"], Style::default());
+let help: Widget<'_, ()> = Widget::tooltip_with_kbd(
+    Widget::Button {
+        text: "Help",
+        on_press: (),
+        style: Style::default(),
+        color: None,
+        variant: Default::default(),
+    },
+    "Show keyboard help",
+    Kbd::Key("F1"),
+    Style::default(),
+);
+```
+
+- **Layout and accessibility:** keycaps wrap between labels and ellipsize
+  individually if needed. Each wrapped row follows the local layout direction,
+  including `DirectionProvider` overrides. The accessible label retains the full
+  logical order (`Ctrl + S`), with no focus stop or action of its own.
+- **Buttons:** put a key or chord beside the visible label in
+  `Widget::button_content`. The outer button retains its name, focus and action;
+  the keycaps contribute to its accessible description.
+- **Inside a text field:** use `Widget::TextInputWithKbd` with the same fields
+  as `Widget::TextInput` plus `keys: Kbd::Group(&["Ctrl", "Enter"])`. The
+  hint sits at the logical end inside the field border and has no separate
+  focus stop. When there is too little room, the visual hint is hidden to
+  preserve the editor; the field's accessible description still includes it.
+  For a separate sibling instead, use `Widget::input_group_addon` in a
+  `Widget::Row`. The sibling does not automatically describe the field.
+- **Tooltips:** `Widget::tooltip_with_kbd` accepts `Kbd::Key` or `Kbd::Group`.
+  It opens on hover or direct focus of an enabled child and appends its content
+  to the child's accessible description without changing the name. The popup
+  takes no input. It stays inside the active clip and is hidden if it cannot
+  fit above or below its anchor. Use a directly focusable control as the anchor
+  for keyboard discovery. Existing `Widget::Tooltip` behavior is unchanged.
+
+Run `cargo run -- kbd` or `cargo run -- kbd_rtl` to try the visual hints and
+the demo's Ctrl+S, Ctrl+Enter and F1 bindings.
+
+**Source compatibility:** downstream exhaustive matches on `Widget` or
+`RutterContext` must handle `Widget::Kbd`, `Widget::TooltipWithKbd`,
+`Widget::TextInputWithKbd` and `RutterContext::Kbd` as applicable. No
+dependencies or data migrations are required.
 
 ### Avatar and Avatar Group
 

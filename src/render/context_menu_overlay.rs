@@ -93,6 +93,7 @@ fn collect<'w, Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion {

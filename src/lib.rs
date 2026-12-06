@@ -109,6 +109,7 @@ pub use widgets::color_picker::{
     ColorError, ColorFormat, ColorPickerCallbacks, ColorPickerCallbacksWith, ColorPickerEvent,
     ColorPickerIds, ColorPickerState, PickerColor,
 };
+pub use widgets::kbd::Kbd;
 pub use widgets::menubar::{
     MenubarError, MenubarMenu, MenubarModel, MenubarOptions, MenubarRadioGroup, MenubarRadioItem,
 };

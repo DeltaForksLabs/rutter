@@ -1,5 +1,31 @@
 # Development Log
 
+## [2026-12-06T02:45:44-03:00] - Place Shortcut Hints Inside Text Fields - 0.55.0
+
+**Context:** Move the demo's Ctrl+Enter keycaps inside the Command field and commit the completed Kbd feature as Rutter 0.55.0.
+
+**Challenge:** The field, not the keycaps, must own focus and editing. Its caret, selection, and horizontal scroll must use the same reserved width as painting, with the hint on the logical trailing edge in both directions.
+
+**Alternatives:** A sibling addon cannot share the field border. Painting an overlay without changing the editor viewport would let the text or caret run underneath it.
+
+**Decision:** Use `Widget::TextInputWithKbd` as a native single-line field with the existing field identity. Share the hint geometry between rendering and editor runtime, and omit the visual hint when the editor would be too narrow. Keep the full shortcut in the field's accessible description. Bump the pre-1.0 minor version and document the new exhaustive-match arms.
+
+**Files Changed:** `Cargo.toml`, Cargo-generated `Cargo.lock`, `README.md`, the Kbd demo and demo layout checks, and the widget, layout, rendering, input runtime, hit-testing, and accessibility modules.
+
+**Validation:** Locked/offline Cargo metadata resolved Rutter 0.55.0 and the lockfile changed only the root package version. Package formatting, all-targets/all-features Clippy with `-D warnings`, the demo binary build, and Git whitespace checks passed. On Xephyr/X11 with OpenGL, reviewed both demos at 800×600 and 320×450. Confirmed that Ctrl+Enter submits from the field, the hint mirrors inside the border, and long text and the caret stay clear of the keycaps. Tests, including the new inline geometry regression, were not run for this commit at the user's request; this is a one-time exception. No new dependencies, migrations, or generated changes beyond the root lockfile version.
+
+## [2026-12-06T02:06:21-03:00] - Add Passive Keyboard Keycaps - Unreleased
+
+**Context:** Display single keys and chords on their own and in buttons, field addons, and tooltips, with LTR and RTL demos.
+
+**Challenge:** Keep measurement and painting in sync when caps wrap or ellipsize, follow local direction without changing logical reading order, and present hints without introducing focus stops or implying that a shortcut is registered.
+
+**Decision:** Share a retained shaped-text layout between the native `Kbd` leaf and the shortcut tooltip. Expose a chord as one passive label or as part of its owning control's description. Use `ButtonContent` and a centered field addon container for composition. Keep the legacy tooltip behavior and child identity; the shortcut tooltip is in-surface, opens on hover or direct focus, and stays inside the live clip. The demos bind shortcuts through `AppLogic::shortcut` and reserve a document gutter for the physical scrollbar.
+
+**Files Changed:** `src/widgets/kbd.rs`, `src/widget/`, `src/layout.rs`, `src/render/`, `src/accessibility/mod.rs`, engine/widget visitors, `examples/widgets/kbd_demo.rs`, shared demo layout and CLI registration, and `README.md`.
+
+**Validation:** Ran targeted keycap, tooltip, and demo regressions. Sequential locked/offline all-feature Cargo runs covered the library (1,234 passed, 44 ignored), binary (158 passed), integration and example targets (315 passed), and doctests (335 passed). All-targets/all-features Clippy with `-D warnings`, the demo binary build, package formatting, and `git diff --check` passed. Raster regressions cover both themes and 1×/1.5×/2× scales. Reviewed both demos at 800×600 and 320×450 in Linux Xephyr/X11 with OpenGL: checked tooltip placement, narrow scrolling and theme switching, and verified Ctrl+S, Ctrl+Enter and F1. No Wayland, physical touch, or real screen-reader validation was performed. The new public variants require downstream exhaustive matches to add arms; no version, dependency, lockfile, or data migration changes.
+
 ## [2026-12-05T23:06:13-03:00] - Prepare the Direction and Disabled-State Commit - 0.54.0
 
 **Context:** Record the subtree direction API, disabled-interaction fixes, and seven updated widget demos in the 0.54.0 commit.

@@ -451,6 +451,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             | Widget::PointerRegion { child, .. }
             | Widget::PointerRegionWith { child, .. }
             | Widget::Tooltip { child, .. }
+            | Widget::TooltipWithKbd { child, .. }
             | Widget::ButtonContent { child, .. } => self.visit_first(child, node, absolute, 0),
             _ => {}
         }

@@ -17,6 +17,7 @@ use winit::dpi::PhysicalSize;
 use crate::engine::widget_state::WidgetState;
 use crate::i18n::LayoutDirection;
 use crate::render::RichTextRenderer;
+use crate::render::kbd::{KbdLayout, min_content_width as kbd_min_content_width};
 use crate::render::rich_text::{RichTextDirection, RichTextMetrics, RichTextWidth};
 use crate::widget::{CounterValue, Widget};
 use crate::widgets::counter::{COUNTER_DEFAULT_HEIGHT, counter_preferred_width};
@@ -101,6 +102,8 @@ pub enum RutterContext {
     Text(TextContext),
     Counter(CounterContext),
     RichText(OwnedRichTextSpec),
+    /// Owned keycap labels in logical reading order.
+    Kbd(Vec<String>),
     Breadcrumb(crate::widgets::breadcrumb::BreadcrumbContext),
     Menubar(crate::widgets::menubar::MenubarContext),
     /// Preferred field height, including annotation rows, before constraints.
@@ -274,7 +277,7 @@ impl LayoutBlueprint {
                     vec![navigation, viewport],
                 )
             }
-            Widget::Tooltip { child, style, .. } => {
+            Widget::Tooltip { child, style, .. } | Widget::TooltipWithKbd { child, style, .. } => {
                 path.push(0);
                 let child = Self::from_widget_with_path(child, path);
                 path.pop();
@@ -425,6 +428,7 @@ impl LayoutBlueprint {
             }
             Widget::TextInput { style, .. }
             | Widget::TextInputWith { style, .. }
+            | Widget::TextInputWithKbd { style, .. }
             | Widget::TextArea { style, .. }
             | Widget::TextAreaWith { style, .. }
             | Widget::ComboBox { style, .. }
@@ -492,6 +496,16 @@ impl LayoutBlueprint {
                 None,
                 style.clone(),
                 RutterContext::RichText(content.to_owned_spec()),
+            ),
+            Widget::Kbd { keys, style } => Self::leaf_with_context(
+                None,
+                style.clone(),
+                RutterContext::Kbd(
+                    keys.labels()
+                        .iter()
+                        .map(|label| (*label).to_owned())
+                        .collect(),
+                ),
             ),
             Widget::Badge { badge, style, .. } => Self::leaf_with_context(
                 Some(widget.resolved_id(path).unwrap()),
@@ -1028,6 +1042,9 @@ pub(crate) fn compute_layout_with_renderer(
                     style.direction,
                     rich_text_renderer,
                 ),
+                Some(RutterContext::Kbd(labels)) => {
+                    measure_kbd(labels, available.width, style.direction, rich_text_renderer)
+                }
                 Some(RutterContext::None) | None => Size::ZERO,
             }
         })
@@ -1063,6 +1080,38 @@ fn measure_counter(counter: &CounterContext, known: Size<Option<f32>>) -> Size<f
             .width
             .unwrap_or_else(|| counter_preferred_width(counter.value, height)),
         height,
+    }
+}
+
+fn measure_kbd(
+    labels: &[String],
+    available_width: AvailableSpace,
+    direction: Direction,
+    renderer: &RichTextRenderer,
+) -> Size<f32> {
+    if labels.is_empty() {
+        return Size::ZERO;
+    }
+    let direction = match direction {
+        Direction::Ltr => LayoutDirection::Ltr,
+        Direction::Rtl => LayoutDirection::Rtl,
+    };
+    // Taffy has already removed padding/border from definite available space;
+    // `known.width` would instead include those insets.
+    let max_width = match available_width {
+        AvailableSpace::Definite(width) => width,
+        AvailableSpace::MinContent => kbd_min_content_width(renderer, direction),
+        AvailableSpace::MaxContent => f32::INFINITY,
+    };
+    let layout = KbdLayout::from_labels(
+        renderer,
+        labels.iter().map(String::as_str),
+        direction,
+        max_width,
+    );
+    Size {
+        width: layout.width,
+        height: layout.height,
     }
 }
 

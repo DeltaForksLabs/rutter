@@ -23,6 +23,7 @@ pub mod drag_drop_demo;
 pub mod dropdown_menu_demo;
 pub mod dynamic_island_demo;
 pub mod form_demo;
+pub mod kbd_demo;
 pub mod menubar_demo;
 pub mod modal_toast_demo;
 pub mod multi_window_demo;
@@ -110,6 +111,7 @@ mod tests {
         let sources = sources!(
             "widgets/avatar_demo.rs",
             "widgets/badge_demo.rs",
+            "widgets/kbd_demo.rs",
             "widgets/accordion_demo.rs",
             "widgets/advanced_widgets_demo.rs",
             "widgets/button_content_demo.rs",
@@ -147,7 +149,7 @@ mod tests {
             "widgets/vlist_demo.rs",
             "apps/native_popup_clock/main.rs",
         );
-        assert_eq!(sources.len(), 38);
+        assert_eq!(sources.len(), 39);
         for (name, source) in sources {
             assert!(
                 source.contains("rutter::spacing"),

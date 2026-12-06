@@ -309,6 +309,32 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             | Widget::Tooltip { child, .. } => {
                 self.collect_single_child(child, node, frame.origin, path)
             }
+            Widget::TooltipWithKbd {
+                child, text, keys, ..
+            } => {
+                let start = self.nodes.len();
+                path.push(0);
+                let anchor = child.without_direction_provider().keyboard_focus_id(path);
+                let ids = self.collect(child, first_child(self.taffy, node), frame.origin, path);
+                path.pop();
+                let shortcut = keys.accessible_label();
+                let anchor = anchor.map(access_node_id).filter(|id| ids.contains(id));
+                for (id, node) in &mut self.nodes[start..] {
+                    // The direct control takes precedence over any sibling popup
+                    // nodes it exposed. Transparent anchors use their semantic roots.
+                    if anchor.map_or_else(|| ids.contains(id), |anchor| anchor == *id) {
+                        let description = [node.description().unwrap_or_default(), text, &shortcut]
+                            .into_iter()
+                            .filter(|part| !part.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(". ");
+                        if !description.is_empty() {
+                            node.set_description(description);
+                        }
+                    }
+                }
+                ids
+            }
             Widget::ScrollView { child, .. } => {
                 self.collect_scroll_view(widget, child, node, frame, path)
             }
@@ -1206,6 +1232,28 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
     ) -> Option<(NodeId, Node)> {
         let mut node = self.widget_node(widget, leaf_role(widget)?, rect, path);
         apply_leaf_props(&mut node, widget, self.inputs, path);
+        if let Widget::ButtonContent { child, .. } = widget {
+            // A content button owns its child's accessible actions. Preserve
+            // passive shortcut hints without exposing another focus target or
+            // implying a binding the application may not have registered.
+            let mut hints = Vec::new();
+            collect_button_key_hints(child, &mut hints);
+            if !hints.is_empty() {
+                node.set_description(hints.join(", "));
+            }
+        }
+        if let Widget::TextInputWithKbd { keys, .. } = widget {
+            let hint = keys.accessible_label();
+            if !hint.is_empty() {
+                let description = match node.description() {
+                    Some(description) if !description.is_empty() => {
+                        format!("{description}. {hint}")
+                    }
+                    _ => hint,
+                };
+                node.set_description(description);
+            }
+        }
         Some((leaf_access_id(widget, path)?, node))
     }
 
@@ -1440,15 +1488,20 @@ fn leaf_role<Msg>(widget: &Widget<Msg>) -> Option<Role> {
             }
         }
         Widget::Text { .. } | Widget::RichText { .. } => Role::TextRun,
+        Widget::Kbd { .. } => Role::Label,
         Widget::Heading { .. } => Role::Heading,
         Widget::Image { .. } => Role::Image,
         Widget::Button { .. } | Widget::ButtonContent { .. } => Role::Button,
-        Widget::TextInput { is_password, .. } | Widget::TextInputWith { is_password, .. }
+        Widget::TextInput { is_password, .. }
+        | Widget::TextInputWith { is_password, .. }
+        | Widget::TextInputWithKbd { is_password, .. }
             if *is_password =>
         {
             Role::PasswordInput
         }
-        Widget::TextInput { .. } | Widget::TextInputWith { .. } => Role::TextInput,
+        Widget::TextInput { .. }
+        | Widget::TextInputWith { .. }
+        | Widget::TextInputWithKbd { .. } => Role::TextInput,
         Widget::TextArea { .. } | Widget::TextAreaWith { .. } => Role::MultilineTextInput,
         Widget::SearchBar { .. } | Widget::SearchBarWith { .. } => Role::SearchInput,
         Widget::ComboBox { .. } | Widget::ComboBoxWith { .. } => Role::EditableComboBox,
@@ -1518,6 +1571,26 @@ fn apply_custom_accessibility_actions(node: &mut Node, actions: CustomAccessibil
     }
     if actions.decrement {
         node.add_action(Action::Decrement);
+    }
+}
+
+fn collect_button_key_hints<Msg>(widget: &Widget<Msg>, hints: &mut Vec<String>) {
+    match widget.without_direction_provider() {
+        Widget::Kbd { keys, .. } => {
+            let label = keys.accessible_label();
+            if !label.is_empty() {
+                hints.push(label);
+            }
+        }
+        Widget::Row { children, .. } | Widget::Column { children, .. } => {
+            for child in children {
+                collect_button_key_hints(child, hints);
+            }
+        }
+        Widget::Container { child, .. } | Widget::Disabled { child } => {
+            collect_button_key_hints(child, hints);
+        }
+        _ => {}
     }
 }
 
@@ -1674,6 +1747,9 @@ fn apply_input_props<Msg>(
     | Widget::TextInputWith {
         state, error_msg, ..
     }
+    | Widget::TextInputWithKbd {
+        state, error_msg, ..
+    }
     | Widget::TextAreaWith {
         state, error_msg, ..
     } = widget
@@ -1691,6 +1767,7 @@ fn apply_input_props<Msg>(
     match widget {
         Widget::TextInput { placeholder, .. }
         | Widget::TextInputWith { placeholder, .. }
+        | Widget::TextInputWithKbd { placeholder, .. }
         | Widget::TextArea { placeholder, .. }
         | Widget::TextAreaWith { placeholder, .. }
         | Widget::SearchBar { placeholder, .. }
@@ -1827,9 +1904,11 @@ fn set_widget_label<Msg>(
         }
         Widget::Button { text, .. } => node.set_label(*text),
         Widget::ButtonContent { label, .. } => node.set_label(*label),
+        Widget::Kbd { keys, .. } => node.set_label(keys.accessible_label()),
         Widget::Badge { badge, .. } => node.set_label(badge.accessible_label()),
         Widget::TextInput { label, .. }
         | Widget::TextInputWith { label, .. }
+        | Widget::TextInputWithKbd { label, .. }
         | Widget::TextArea { label, .. }
         | Widget::TextAreaWith { label, .. }
         | Widget::ComboBox { label, .. }
@@ -1948,6 +2027,9 @@ fn set_input_value<Msg>(
             is_password: true,
             ..
         } | Widget::TextInputWith {
+            is_password: true,
+            ..
+        } | Widget::TextInputWithKbd {
             is_password: true,
             ..
         }

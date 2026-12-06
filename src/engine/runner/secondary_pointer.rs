@@ -184,6 +184,7 @@ pub(super) fn has_visible_blocking_overlay<Msg>(widget: &Widget<'_, Msg>) -> boo
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }

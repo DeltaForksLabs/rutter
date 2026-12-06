@@ -35,6 +35,7 @@ pub(super) fn needs_item_layout<Msg>(widget: &crate::Widget<'_, Msg>) -> bool {
         }
         | Widget::Dialog { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. } => needs_item_layout(child),

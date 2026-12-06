@@ -166,6 +166,7 @@ fn contains_live_clock_child<Msg>(widget: &Widget<Msg>) -> bool {
         | Widget::PointerRegionWith { child, .. }
         | Widget::ButtonContent { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. } => contains_live_clock(child),
@@ -231,6 +232,7 @@ fn collect_toast_runtime_updates_impl<Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
@@ -305,6 +307,7 @@ fn collect_overlay_focus_scope<Msg>(
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. } => {
@@ -423,6 +426,7 @@ fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path:
         | Widget::RadioWith { .. }
         | Widget::TextInput { .. }
         | Widget::TextInputWith { .. }
+        | Widget::TextInputWithKbd { .. }
         | Widget::TextArea { .. }
         | Widget::TextAreaWith { .. }
         | Widget::SearchBar { .. }
@@ -497,6 +501,7 @@ fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path:
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ScrollView { child, .. } => {
             path.push(0);
@@ -1571,6 +1576,7 @@ fn collect_interactive_virtual_children<Msg>(
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
@@ -1803,6 +1809,7 @@ fn append_interactive_child_focuses<Msg>(
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Tooltip { child, .. }
+        | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
@@ -3344,6 +3351,7 @@ impl<A: AppLogic> RutterEngine<A> {
             widget,
             Widget::TextInput { .. }
                 | Widget::TextInputWith { .. }
+                | Widget::TextInputWithKbd { .. }
                 | Widget::TextArea { .. }
                 | Widget::TextAreaWith { .. }
                 | Widget::SearchBar { .. }
@@ -3364,6 +3372,7 @@ impl<A: AppLogic> RutterEngine<A> {
         let layout = input_body_layout.as_ref().or(layout);
         let input_change = match widget {
             Widget::TextInput { on_change, .. }
+            | Widget::TextInputWithKbd { on_change, .. }
             | Widget::TextArea { on_change, .. }
             | Widget::SearchBar { on_change, .. }
             | Widget::ComboBox { on_change, .. } => {
@@ -3378,9 +3387,24 @@ impl<A: AppLogic> RutterEngine<A> {
         match widget {
             Widget::TextInput { model_value, .. }
             | Widget::TextInputWith { model_value, .. }
+            | Widget::TextInputWithKbd { model_value, .. }
             | Widget::ComboBox { model_value, .. }
             | Widget::ComboBoxWith { model_value, .. } => {
-                let visible_w = if matches!(
+                let hint = match (widget, layout) {
+                    (Widget::TextInputWithKbd { keys, .. }, Some(layout)) => {
+                        crate::render::kbd::FieldKeyHint::new(
+                            sources.renderer,
+                            *keys,
+                            traversal.direction,
+                            (layout.size.width, layout.size.height),
+                            traversal.spacing,
+                        )
+                    }
+                    _ => None,
+                };
+                let visible_w = if let Some(hint) = &hint {
+                    hint.text_width
+                } else if matches!(
                     widget,
                     Widget::ComboBox { .. } | Widget::ComboBoxWith { .. }
                 ) {
@@ -3400,6 +3424,11 @@ impl<A: AppLogic> RutterEngine<A> {
                         ..
                     }
                     | Widget::TextInputWith {
+                        on_submit,
+                        is_password,
+                        ..
+                    }
+                    | Widget::TextInputWithKbd {
                         on_submit,
                         is_password,
                         ..
@@ -3435,7 +3464,7 @@ impl<A: AppLogic> RutterEngine<A> {
                         on_submit,
                         is_password,
                         is_multiline: false,
-                        leading_text_inset: 0.0,
+                        leading_text_inset: hint.map_or(0.0, |hint| hint.leading_text_inset),
                         visible_w,
                         visible_h: Self::visible_input_height(layout, traversal.spacing),
                         limits: A::input_limits(resolved_id, InputKind::TextInput)
@@ -4460,6 +4489,7 @@ impl<A: AppLogic> RutterEngine<A> {
             | Widget::PointerRegionWith { child, .. }
             | Widget::ScrollView { child, .. }
             | Widget::Tooltip { child, .. }
+            | Widget::TooltipWithKbd { child, .. }
             | Widget::ContextMenu { child, .. }
             | Widget::Modal { child, .. } => {
                 path.push(0);
