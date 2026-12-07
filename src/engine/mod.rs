@@ -77,7 +77,7 @@ use crate::render::hit_test::{
 #[cfg(test)]
 use crate::render::select_overlay::collector::collect_open_search_overlays;
 use crate::render::text::TextBufferCache;
-use crate::render::{ImageRenderCache, draw_widgets_with_cache_and_custom_state};
+use crate::render::{ImageRenderCache, PaintFocus, draw_widgets_with_cache_and_custom_state};
 use crate::theme::Theme;
 use crate::widget::custom::{
     CustomWidgetState, collect_custom_widget_ids, collect_custom_widget_ids_at_path,
@@ -2194,6 +2194,7 @@ pub struct RutterEngine<A: AppLogic> {
     virtual_multi_selection_states: HashMap<u64, VirtualMultiSelectionState>,
     widget_id_snapshot: Option<WidgetIdSnapshot>,
     pub focused_widget_id: Option<u64>,
+    shortcut_focus_hint: bool,
     pending_focus_reveal: bool,
     pub active_scroll_id: Option<u64>,
     scroll_drag: Option<runner::ScrollDrag>,
@@ -2302,6 +2303,7 @@ impl<A: AppLogic> RutterEngine<A> {
             virtual_multi_selection_states: HashMap::new(),
             widget_id_snapshot: None,
             focused_widget_id: None,
+            shortcut_focus_hint: true,
             pending_focus_reveal: false,
             active_scroll_id: None,
             scroll_drag: None,
@@ -4829,7 +4831,10 @@ impl<A: AppLogic> RutterEngine<A> {
                 &mut self.font_system.borrow_mut(),
                 &mut self.swash_cache,
                 lc,
-                self.focused_widget_id,
+                PaintFocus {
+                    widget: self.focused_widget_id,
+                    shortcut_hint: self.shortcut_focus_hint,
+                },
                 &self.input_states,
                 &self.widget_states,
                 &self.custom_widget_states,

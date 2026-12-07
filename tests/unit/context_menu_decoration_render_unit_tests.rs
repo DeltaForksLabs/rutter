@@ -120,7 +120,7 @@ impl<'a> ContextRaster<'a> {
             &mut cosmic_text::FontSystem::new(),
             &mut cosmic_text::SwashCache::new(),
             Point::new(-1.0, -1.0),
-            None,
+            None.into(),
             &HashMap::new(),
             &self.states,
             &HashMap::new(),

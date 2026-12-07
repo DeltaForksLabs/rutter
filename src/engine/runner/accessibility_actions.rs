@@ -60,7 +60,13 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
 
     fn handle_accessibility_action(&mut self, action: accesskit::Action, target: u64) -> bool {
         match action {
-            accesskit::Action::Focus => self.focus_accessibility_target(target),
+            accesskit::Action::Focus => {
+                let handled = self.focus_accessibility_target(target);
+                if handled {
+                    self.engine.shortcut_focus_hint = true;
+                }
+                handled
+            }
             accesskit::Action::Click => self.click_accessibility_target(target),
             accesskit::Action::Expand => self.expand_accessibility_target(target),
             accesskit::Action::Collapse => self.collapse_accessibility_target(target),

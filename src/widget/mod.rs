@@ -2618,12 +2618,14 @@ impl<'a, Msg> Widget<'a, Msg> {
         }
     }
 
-    /// Shows a passive tooltip when an enabled child is hovered or directly focused.
+    /// Shows a passive tooltip when an enabled child is hovered or gains direct
+    /// focus through keyboard tab navigation or an accessibility focus action.
     ///
     /// Text and key labels are added to the child's accessible description where
     /// it exposes accessibility nodes. The tooltip does not take focus, handle
-    /// pointer input, or register a shortcut. Long text may ellipsize visually,
-    /// and the popup is hidden when it cannot fit above or below the anchor.
+    /// pointer input, or register a shortcut. A pointer press dismisses the
+    /// focus-triggered hint without clearing widget focus. Long text may ellipsize
+    /// visually, and the popup is hidden when it cannot fit above or below the anchor.
     pub fn tooltip_with_kbd(
         child: Widget<'a, Msg>,
         text: &'a str,

@@ -13,7 +13,9 @@ use super::*;
 use crate::accessibility::{AccessibilityInputs, build_accessibility_update};
 use crate::layout::{RutterContext, build_layout_tree, compute_layout_with_renderer};
 use crate::render::hit_test::{HitResult, hit_test};
-use crate::render::{ImageRenderCache, TextBufferCache, draw_widgets_with_cache};
+use crate::render::{
+    ImageRenderCache, PaintFocus, TextBufferCache, draw_widgets_with_cache_and_custom_state,
+};
 use crate::{Widget, WidgetIdSnapshot};
 
 const VIEWPORT: (u32, u32) = (320, 144);
@@ -86,7 +88,7 @@ fn shortcut_popup_obeys_focus_hover_disabled_state_direction_and_live_clip() {
     let mouse_away = Point::new(10.0, 24.0);
     let full_clip = Rect::new(0.0, 0.0, 320.0, 144.0);
 
-    let mut raster = |widget: &Widget<'_, u8>, mouse, focused, clip| {
+    let mut raster = |widget: &Widget<'_, u8>, mouse, focus: PaintFocus, clip| {
         let (tree, root) = layout(widget, &cache);
         let dimensions = (
             (VIEWPORT.0 as f32 * scale) as i32,
@@ -97,7 +99,7 @@ fn shortcut_popup_obeys_focus_hover_disabled_state_direction_and_live_clip() {
         canvas.clear(Color::TRANSPARENT);
         canvas.scale((scale, scale));
         canvas.clip_rect(clip, None, false);
-        draw_widgets_with_cache(
+        draw_widgets_with_cache_and_custom_state(
             canvas,
             &tree,
             root,
@@ -105,7 +107,8 @@ fn shortcut_popup_obeys_focus_hover_disabled_state_direction_and_live_clip() {
             &mut fonts,
             &mut swash,
             mouse,
-            focused,
+            focus,
+            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             &mut font_cache,
@@ -114,6 +117,8 @@ fn shortcut_popup_obeys_focus_hover_disabled_state_direction_and_live_clip() {
             false,
             &theme,
             scale,
+            None,
+            None,
         );
         let pixels = surface.peek_pixels().unwrap();
         let mut ink: Option<(i32, i32)> = None;
@@ -131,18 +136,30 @@ fn shortcut_popup_obeys_focus_hover_disabled_state_direction_and_live_clip() {
 
     let ltr = scene(button(), LayoutDirection::Ltr, "Save file");
     let rtl = scene(button(), LayoutDirection::Rtl, "Save file");
-    let ltr_ink = raster(&ltr, mouse_on_button, None, full_clip).unwrap();
-    let rtl_ink = raster(&rtl, mouse_away, focus, full_clip).unwrap();
+    let ltr_ink = raster(&ltr, mouse_on_button, None.into(), full_clip).unwrap();
+    let rtl_ink = raster(&rtl, mouse_away, focus.into(), full_clip).unwrap();
     // The 80px button is centered, so the popup starts at x=120 in LTR and
     // ends at x=200 in RTL. Allow a device pixel for antialiasing.
     assert!((ltr_ink.0 - 180).abs() <= 1);
     assert!((rtl_ink.1 - 299).abs() <= 1);
-    assert_eq!(raster(&ltr, mouse_away, None, full_clip), None);
+    assert_eq!(raster(&ltr, mouse_away, None.into(), full_clip), None);
+    // Pointer focus is still present, but the hint follows hover instead of sticking.
+    let pointer_focus = PaintFocus {
+        widget: focus,
+        shortcut_hint: false,
+    };
+    for widget in [&ltr, &rtl] {
+        assert_eq!(raster(widget, mouse_away, pointer_focus, full_clip), None);
+        assert!(raster(widget, mouse_on_button, pointer_focus, full_clip).is_some());
+    }
 
     let disabled_anchor = scene(button().enabled(false), LayoutDirection::Ltr, "Save file");
     let disabled_ancestor = scene(button(), LayoutDirection::Ltr, "Save file").enabled(false);
     for widget in [disabled_anchor, disabled_ancestor] {
-        assert_eq!(raster(&widget, mouse_on_button, focus, full_clip), None);
+        assert_eq!(
+            raster(&widget, mouse_on_button, focus.into(), full_clip),
+            None
+        );
     }
 
     let long = scene(
@@ -151,19 +168,27 @@ fn shortcut_popup_obeys_focus_hover_disabled_state_direction_and_live_clip() {
         "Save the current file — حفظ الملف الحالي",
     );
     let tight = Rect::new(130.0, 0.0, 190.0, 144.0);
-    let (left, right) = raster(&long, mouse_on_button, None, tight).unwrap();
+    let (left, right) = raster(&long, mouse_on_button, None.into(), tight).unwrap();
     assert!(left >= (tight.left * scale) as i32 && right < (tight.right * scale) as i32);
     assert!(right - left > 30);
-    assert_eq!(raster(&long, Point::new(125.0, 24.0), None, tight), None);
     assert_eq!(
-        raster(&long, mouse_away, focus, Rect::new(0.0, 46.0, 320.0, 144.0)),
+        raster(&long, Point::new(125.0, 24.0), None.into(), tight),
+        None
+    );
+    assert_eq!(
+        raster(
+            &long,
+            mouse_away,
+            focus.into(),
+            Rect::new(0.0, 46.0, 320.0, 144.0)
+        ),
         None
     );
     assert_eq!(
         raster(
             &ltr,
             mouse_on_button,
-            None,
+            None.into(),
             Rect::new(0.0, 0.0, 320.0, 58.0)
         ),
         None

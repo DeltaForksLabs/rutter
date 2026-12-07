@@ -18,6 +18,7 @@ struct Model {
     collection: u8,
     nested: bool,
     popover: bool,
+    shortcut_tooltip: bool,
     open: bool,
     overlay_scroll: bool,
     collapsed: bool,
@@ -159,8 +160,13 @@ impl AppLogic for ScrollApp {
             };
             column(vec![spacer(180.0), popover, spacer(300.0), button(3)])
         } else {
+            let first = if model.shortcut_tooltip {
+                Widget::tooltip_with_kbd(button(1), "Show help", crate::Kbd::Key("F1"), fixed(30.0))
+            } else {
+                button(1)
+            };
             column(vec![
-                button(1),
+                first,
                 spacer(180.0),
                 input(),
                 spacer(180.0),
@@ -327,6 +333,56 @@ fn click(runner: &mut RutterRunner<ScrollApp>, x: f64, y: f64) {
         },
     );
     assert!(runner.fatal_error.is_none());
+}
+
+#[test]
+fn shortcut_tooltip_outside_click_dismisses_the_hint_without_blurring_the_button() {
+    use crate::engine::test_surface::RasterPopup;
+
+    let mut runner = runner(Model {
+        shortcut_tooltip: true,
+        ..Model::default()
+    });
+    runner.engine.graphics_backend = Some(Box::new(RasterPopup {
+        window: runner.engine.window.as_ref().unwrap().clone(),
+        surface: skia_safe::surfaces::raster_n32_premul((240, 120)).unwrap(),
+        frames: Rc::default(),
+        drops: Rc::default(),
+        configure_on_frame: None,
+    }));
+    let popup_pixel = |runner: &mut RutterRunner<ScrollApp>, cursor| {
+        runner.engine.redraw(cursor).unwrap();
+        runner
+            .engine
+            .graphics_backend
+            .as_mut()
+            .unwrap()
+            .begin_frame()
+            .unwrap()
+            .peek_pixels()
+            .unwrap()
+            .get_color((10, 40))
+    };
+    let away = Point::new(40.0, 70.0);
+    let background = popup_pixel(&mut runner, away);
+    let help = button_focus(&runner, 1);
+    click(&mut runner, 40.0, 15.0);
+    assert_eq!(runner.engine.app_state.messages, vec![1]);
+    assert_eq!(runner.engine.focused_widget_id, Some(help));
+    assert_ne!(popup_pixel(&mut runner, Point::new(40.0, 15.0)), background);
+    assert_eq!(popup_pixel(&mut runner, away), background);
+
+    key(&mut runner, NamedKey::Tab, false);
+    key(&mut runner, NamedKey::Tab, true);
+    assert_eq!(runner.engine.focused_widget_id, Some(help));
+    assert_ne!(popup_pixel(&mut runner, away), background);
+
+    click(&mut runner, 40.0, 70.0); // blank content inside the ScrollView
+    assert_eq!(runner.engine.active_scroll_id, Some(10));
+    assert_eq!(runner.engine.focused_widget_id, Some(help));
+    assert_eq!(popup_pixel(&mut runner, away), background);
+    key(&mut runner, NamedKey::Enter, false);
+    assert_eq!(runner.engine.app_state.messages, vec![1, 1]);
 }
 
 #[test]

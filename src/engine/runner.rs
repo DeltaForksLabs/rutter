@@ -996,6 +996,11 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 if self.engine.drawer_capture.is_some() {
                     return;
                 }
+                // A pointer press can retain focus (e.g. on blank scroll content).
+                // Dismiss the focus-triggered hint without changing that focus.
+                if std::mem::replace(&mut self.engine.shortcut_focus_hint, false) {
+                    self.redraw();
+                }
                 self.mouse_down = button == winit::event::MouseButton::Left;
                 if button == winit::event::MouseButton::Left {
                     self.counter_hold_repeat = None;
@@ -3462,6 +3467,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             }
         };
         self.focused_input_rect = None;
+        self.engine.shortcut_focus_hint = true;
         self.focus_widget(Some(next));
         self.redraw();
     }

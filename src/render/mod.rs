@@ -296,7 +296,7 @@ pub fn draw_widgets_with_cache<'w, Msg>(
         fs,
         swash,
         mouse_pos,
-        focused_id,
+        focused_id.into(),
         input_states,
         widget_states,
         &custom_widget_states,
@@ -311,6 +311,22 @@ pub fn draw_widgets_with_cache<'w, Msg>(
     );
 }
 
+/// A routed paint target, with shortcut hints independent of ordinary focus effects.
+#[derive(Clone, Copy)]
+pub(crate) struct PaintFocus {
+    pub(crate) widget: Option<u64>,
+    pub(crate) shortcut_hint: bool,
+}
+
+impl From<Option<u64>> for PaintFocus {
+    fn from(widget: Option<u64>) -> Self {
+        Self {
+            widget,
+            shortcut_hint: true,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
     canvas: &Canvas,
@@ -320,7 +336,7 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
     fs: &mut FontSystem,
     swash: &mut SwashCache,
     mouse_pos: Point,
-    focused_id: Option<u64>,
+    focus: PaintFocus,
     input_states: &HashMap<u64, InputWidgetState>,
     widget_states: &HashMap<u64, WidgetState>,
     custom_widget_states: &HashMap<u64, CustomWidgetState>,
@@ -336,6 +352,7 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
         Vec<crate::widgets::dropdown_menu::DropdownMenuSurface>,
     )>,
 ) {
+    let focused_id = focus.widget;
     image_cache.exposed_combo_box =
         select_overlay::collector::collect_open_search_overlays_with_resources(
             widget,
@@ -381,7 +398,10 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
         fs,
         swash,
         hover_routes.base.mouse,
-        hover_routes.base.focused_id,
+        PaintFocus {
+            widget: hover_routes.base.focused_id,
+            ..focus
+        },
         hover_routes.base.shows_interaction_effects,
         input_states,
         widget_states,
@@ -403,7 +423,10 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
         fs,
         swash,
         hover_routes.popover.mouse,
-        hover_routes.popover.focused_id,
+        PaintFocus {
+            widget: hover_routes.popover.focused_id,
+            ..focus
+        },
         hover_routes.popover.shows_interaction_effects,
         input_states,
         widget_states,
@@ -555,7 +578,7 @@ fn draw_popover_overlays<'w, Msg>(
     fs: &mut FontSystem,
     swash: &mut SwashCache,
     mouse_pos: Point,
-    focused_id: Option<u64>,
+    focus: PaintFocus,
     shows_interaction_effects: bool,
     input_states: &HashMap<u64, InputWidgetState>,
     widget_states: &HashMap<u64, WidgetState>,
@@ -593,7 +616,7 @@ fn draw_popover_overlays<'w, Msg>(
                     fs,
                     swash,
                     mouse_pos,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -664,7 +687,7 @@ fn draw_popover_overlays<'w, Msg>(
                 fs,
                 swash,
                 Point::new(mouse_pos.x - rect.left, mouse_pos.y - rect.top),
-                focused_id,
+                focus,
                 shows_interaction_effects,
                 input_states,
                 widget_states,
@@ -685,7 +708,7 @@ fn draw_popover_overlays<'w, Msg>(
                 fs,
                 swash,
                 Point::new(mouse_pos.x - rect.left, mouse_pos.y - rect.top),
-                focused_id,
+                focus,
                 shows_interaction_effects,
                 input_states,
                 widget_states,
@@ -717,7 +740,7 @@ fn draw_popover_overlays<'w, Msg>(
                         fs,
                         swash,
                         mouse_pos,
-                        focused_id,
+                        focus,
                         shows_interaction_effects,
                         input_states,
                         widget_states,
@@ -756,7 +779,7 @@ fn draw_popover_overlays<'w, Msg>(
                     fs,
                     swash,
                     mouse_pos,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -795,7 +818,7 @@ fn draw_popover_overlays<'w, Msg>(
                 fs,
                 swash,
                 mouse_pos,
-                focused_id,
+                focus,
                 shows_interaction_effects,
                 input_states,
                 widget_states,
@@ -834,7 +857,7 @@ fn draw_popover_overlays<'w, Msg>(
                     fs,
                     swash,
                     mouse_pos,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -864,7 +887,7 @@ fn draw_popover_overlays<'w, Msg>(
                     fs,
                     swash,
                     mouse_pos,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -899,7 +922,7 @@ fn draw_popover_overlays<'w, Msg>(
                     fs,
                     swash,
                     mouse_pos,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -1174,7 +1197,7 @@ fn draw_widgets_impl<'w, Msg>(
     fs: &mut FontSystem,
     swash: &mut SwashCache,
     mouse_pos: Point,
-    focused_id: Option<u64>,
+    focus: PaintFocus,
     shows_interaction_effects: bool,
     input_states: &HashMap<u64, InputWidgetState>,
     widget_states: &HashMap<u64, WidgetState>,
@@ -1200,7 +1223,7 @@ fn draw_widgets_impl<'w, Msg>(
             fs,
             swash,
             mouse_pos,
-            None,
+            None.into(),
             false,
             input_states,
             widget_states,
@@ -1221,6 +1244,7 @@ fn draw_widgets_impl<'w, Msg>(
     let size = (layout.size.width, layout.size.height);
     let local_mouse = Point::new(mouse_pos.x - pos.x, mouse_pos.y - pos.y);
     let resolved_id = widget.resolved_id(path);
+    let focused_id = focus.widget;
     let is_focused = focused_id == widget.keyboard_focus_id(path);
 
     canvas.save();
@@ -1335,7 +1359,7 @@ fn draw_widgets_impl<'w, Msg>(
                     fs,
                     swash,
                     local_mouse,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -1374,7 +1398,7 @@ fn draw_widgets_impl<'w, Msg>(
                 fs,
                 swash,
                 local_mouse,
-                focused_id,
+                focus,
                 shows_interaction_effects,
                 input_states,
                 widget_states,
@@ -1403,7 +1427,7 @@ fn draw_widgets_impl<'w, Msg>(
                 fs,
                 swash,
                 local_mouse,
-                focused_id,
+                focus,
                 shows_interaction_effects,
                 input_states,
                 widget_states,
@@ -1436,7 +1460,7 @@ fn draw_widgets_impl<'w, Msg>(
                 fs,
                 swash,
                 Point::new(local_mouse.x, local_mouse.y + offset_y),
-                focused_id,
+                focus,
                 shows_interaction_effects,
                 input_states,
                 widget_states,
@@ -1478,7 +1502,7 @@ fn draw_widgets_impl<'w, Msg>(
                 fs,
                 swash,
                 local_mouse,
-                focused_id,
+                focus,
                 shows_interaction_effects,
                 input_states,
                 widget_states,
@@ -1504,7 +1528,7 @@ fn draw_widgets_impl<'w, Msg>(
                 fs,
                 swash,
                 local_mouse,
-                focused_id,
+                focus,
                 shows_interaction_effects,
                 input_states,
                 widget_states,
@@ -1527,7 +1551,8 @@ fn draw_widgets_impl<'w, Msg>(
                 Widget::TooltipWithKbd { keys, .. }
                     if shows_interaction_effects && !child.is_disabled() =>
                 {
-                    let focused = focused_id.is_some()
+                    let focused = focus.shortcut_hint
+                        && focused_id.is_some()
                         && focused_id == child.without_direction_provider().keyboard_focus_id(path);
                     let layout = taffy.layout(child_node).unwrap();
                     let anchor = SkiaRect::from_xywh(
@@ -1566,7 +1591,7 @@ fn draw_widgets_impl<'w, Msg>(
                     fs,
                     swash,
                     local_mouse,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -1594,7 +1619,7 @@ fn draw_widgets_impl<'w, Msg>(
                     fs,
                     swash,
                     local_mouse,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -1663,7 +1688,7 @@ fn draw_widgets_impl<'w, Msg>(
                     fs,
                     swash,
                     local_mouse,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -2213,7 +2238,7 @@ fn draw_widgets_impl<'w, Msg>(
                     fs,
                     swash,
                     local_mouse,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -2303,7 +2328,7 @@ fn draw_widgets_impl<'w, Msg>(
                     fs,
                     swash,
                     local_mouse - body_origin,
-                    focused_id,
+                    focus,
                     shows_interaction_effects,
                     input_states,
                     widget_states,
@@ -2339,7 +2364,7 @@ fn draw_widgets_impl<'w, Msg>(
                 fs,
                 swash,
                 mouse_pos,
-                focused_id,
+                focus,
                 shows_interaction_effects,
                 input_states,
                 widget_states,
@@ -2976,7 +3001,7 @@ fn draw_table_of_contents_content<'w, Msg>(
     fs: &mut FontSystem,
     swash: &mut SwashCache,
     mouse: Point,
-    focused_id: Option<u64>,
+    focus: PaintFocus,
     shows_interaction_effects: bool,
     input_states: &HashMap<u64, InputWidgetState>,
     widget_states: &HashMap<u64, WidgetState>,
@@ -3011,7 +3036,7 @@ fn draw_table_of_contents_content<'w, Msg>(
             mouse.x - viewport.location.x,
             mouse.y - viewport.location.y + offset_y,
         ),
-        focused_id,
+        focus,
         shows_interaction_effects,
         input_states,
         widget_states,
@@ -3038,7 +3063,7 @@ fn draw_table_of_contents_document<'w, Msg>(
     fs: &mut FontSystem,
     swash: &mut SwashCache,
     mouse: Point,
-    focused_id: Option<u64>,
+    focus: PaintFocus,
     shows_interaction_effects: bool,
     input_states: &HashMap<u64, InputWidgetState>,
     widget_states: &HashMap<u64, WidgetState>,
@@ -3070,7 +3095,7 @@ fn draw_table_of_contents_document<'w, Msg>(
         fs,
         swash,
         mouse,
-        focused_id,
+        focus,
         shows_interaction_effects,
         input_states,
         widget_states,
@@ -3909,7 +3934,7 @@ fn draw_modal<Msg>(
     fs: &mut FontSystem,
     swash: &mut SwashCache,
     mouse_pos: Point,
-    focused_id: Option<u64>,
+    focus: PaintFocus,
     shows_interaction_effects: bool,
     input_states: &HashMap<u64, InputWidgetState>,
     widget_states: &HashMap<u64, WidgetState>,
@@ -3973,7 +3998,7 @@ fn draw_modal<Msg>(
         fs,
         swash,
         Point::new(mouse_pos.x - card_x, mouse_pos.y - card_y),
-        focused_id,
+        focus,
         shows_interaction_effects,
         input_states,
         widget_states,
@@ -5111,7 +5136,7 @@ fn draw_virtual_item_widget<'w, Msg>(
         ctx.fs,
         ctx.swash,
         Point::new(mouse.x - origin.0, mouse.y - origin.1),
-        None,
+        None.into(),
         ctx.shows_interaction_effects,
         input_states,
         widget_states,

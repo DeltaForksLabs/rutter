@@ -132,7 +132,11 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.55.0.** This version adds [Kbd](#keyboard-keycaps-kbd)
+**Current version: 0.55.1.** This patch fixes [shortcut tooltips](#keyboard-keycaps-kbd)
+that stayed visible after clicking away from a focused control. The tooltip
+closes without clearing focus, and Tab still reveals it.
+
+**Version 0.55.0** added [Kbd](#keyboard-keycaps-kbd)
 for passive shortcut hints, including inside text fields, buttons, and tooltips.
 Try `cargo run -- kbd` or `cargo run -- kbd_rtl`.
 
@@ -1597,11 +1601,13 @@ let help: Widget<'_, ()> = Widget::tooltip_with_kbd(
   For a separate sibling instead, use `Widget::input_group_addon` in a
   `Widget::Row`. The sibling does not automatically describe the field.
 - **Tooltips:** `Widget::tooltip_with_kbd` accepts `Kbd::Key` or `Kbd::Group`.
-  It opens on hover or direct focus of an enabled child and appends its content
-  to the child's accessible description without changing the name. The popup
-  takes no input. It stays inside the active clip and is hidden if it cannot
-  fit above or below its anchor. Use a directly focusable control as the anchor
-  for keyboard discovery. Existing `Widget::Tooltip` behavior is unchanged.
+  It opens on hover, Tab navigation, or an accessibility focus action on the
+  enabled child. Clicking away dismisses the hint without changing how the
+  child retains focus. The hint adds to the child's accessible description
+  without changing its name. The popup takes no input, stays inside the active
+  clip and is hidden if it cannot fit above or below its anchor. Use a directly
+  focusable control as the anchor for keyboard discovery. Existing
+  `Widget::Tooltip` behavior is unchanged.
 
 Run `cargo run -- kbd` or `cargo run -- kbd_rtl` to try the visual hints and
 the demo's Ctrl+S, Ctrl+Enter and F1 bindings.

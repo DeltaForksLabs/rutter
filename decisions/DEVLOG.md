@@ -1,5 +1,31 @@
 # Development Log
 
+## [2026-12-07T01:53:01-03:00] - Prepare the Shortcut Tooltip Fix Commit - 0.55.1
+
+**Context:** Commit the shortcut tooltip dismissal fix as Rutter 0.55.1.
+
+**Challenge:** Keep version metadata synchronized while preserving the existing tooltip API and excluding the unrelated local `.gitignore` change.
+
+**Decision:** Use a patch version because the fix preserves widget focus, public API signatures, and dependency versions. Regenerate the lockfile with Cargo; only the root package version changes.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, and this log, together with the tooltip fix and regressions documented below.
+
+**Validation:** Locked/offline all-features Cargo metadata resolved Rutter 0.55.1 for Linux. Package formatting, locked/offline all-targets/all-features Clippy with `-D warnings`, and Git whitespace checks passed. Tests and doctests were not rerun for this commit at the user's request; this is a one-time exception. The preceding entry records validation of the fix before the version bump.
+
+## [2026-12-06T21:59:39-03:00] - Dismiss Shortcut Tooltips Without Clearing Focus - Unreleased
+
+**Context:** After clicking Help in the Kbd demo, the tooltip stayed visible when the pointer moved away and when the user clicked blank scroll content.
+
+**Challenge:** The button legitimately retains focus on those clicks. The tooltip must stop using that focus as a visibility trigger without breaking keyboard activation or discovery.
+
+**Alternatives:** Clearing focus on an outside press would also interrupt keyboard interaction with the retained control. Using hover alone would remove keyboard discovery.
+
+**Decision:** Separate shortcut-hint eligibility from the routed focus ID in the paint pass. A mouse press suppresses the focus-triggered hint but leaves hover and ordinary focus effects intact. Tab navigation or an accessibility focus action restores the hint. Keep the legacy tooltip unchanged.
+
+**Files Changed:** Runner pointer, keyboard and accessibility routing; engine and renderer focus metadata; shortcut tooltip and scroll regressions; internal render fixtures; `README.md` and public tooltip documentation.
+
+**Validation:** Ran four targeted shortcut tooltip regressions, then sequential locked/offline all-features tests for all targets (1,709 passed, 44 ignored) and doctests (335 passed). All-targets/all-features Clippy with `-D warnings`, the demo binary build, package formatting, and Git whitespace checks passed. Reproduced the original behavior on Linux Xephyr/X11, then verified hover, leaving Help after a click, outside dismissal of the keyboard-opened hint, and Tab rediscovery in both demos at 800×600. No real screen-reader or Wayland validation. No version, lockfile, dependency, or API signature changes.
+
 ## [2026-12-06T02:45:44-03:00] - Place Shortcut Hints Inside Text Fields - 0.55.0
 
 **Context:** Move the demo's Ctrl+Enter keycaps inside the Command field and commit the completed Kbd feature as Rutter 0.55.0.
