@@ -1,5 +1,31 @@
 # Development Log
 
+## [2026-12-07T03:35:16-03:00] - Prepare the Configurable Tabs Commit - 0.56.0
+
+**Context:** Commit the tab bar improvements from item 67.1 as Rutter 0.56.0.
+
+**Challenge:** Synchronize the release metadata while preserving existing tab constructors, documenting the new exhaustive-match requirement and excluding the unrelated local `.gitignore` edits.
+
+**Decision:** Advance from 0.55.1 to 0.56.0 under the project's pre-1.0 convention. Mark `Widget::TabBarConfigured` as a source compatibility change for downstream exhaustive matches and reserve 1.0.0 for the stable release. Regenerate `Cargo.lock` with Cargo; only the root package version changes. Do not tag, push or publish.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, and this log, together with the tab implementation, demos and regressions documented below.
+
+**Validation:** Locked/offline all-features Cargo metadata resolved Rutter 0.56.0 for Linux. Package formatting, locked/offline all-targets/all-features Clippy with `-D warnings`, and Git whitespace checks passed. Tests and doctests were not rerun for this commit at the user's request; this is a one-time exception. The entry below records the suite and live demo checks performed before the version bump.
+
+## [2026-12-07T03:11:36-03:00] - Scrollable, Vertical and Configurable Tabs - Unreleased
+
+**Context:** Item 67.1 adds wheel scrolling, vertical orientation, a pill variant, per-item disabled states, decorative SVG icons and RTL support to native tab bars.
+
+**Challenge:** Keep painting, pointer coordinates, keyboard reveal and AccessKit bounds in sync as tabs move through a clipped strip. Scrolling must preserve the controlled selection and still let the containing document scroll at the strip boundary.
+
+**Alternatives:** Shrinking every tab to fit preserves a single row but makes labels and targets unusable as the count increases. Reversing the item list for RTL simplifies placement but changes callback indices and identities. Moving selection with the wheel makes it impossible to inspect hidden tabs without changing the panel.
+
+**Decision:** Use shared one-axis geometry with 96 logical pixels as the horizontal minimum extent when space permits and 40 logical pixels per vertical item. Store the logical offset in a separately registered strip viewport, preserving existing tab IDs and the public `TabState` shape. Mirror coordinates and directional input, not the model. Preserve the existing constructors and add `Widget::tab_bar_configured`; exhaustive `Widget` matches need a new `TabBarConfigured` arm. Use shared spacing tokens in both demos, including a document gutter that keeps RTL headings and tabs clear of the scrollbar. Retain full accessible labels when visible labels ellipsize.
+
+**Files Changed:** Tab API and geometry in `src/widgets/tab_bar.rs` and `src/widget/`; rendering and hit testing in `src/render/`; event routing and focus reveal in `src/engine/`; tab roles and bounds in `src/accessibility/`; CLI demos in `examples/widgets/tab_demo.rs` and `src/main.rs`; README and runner/raster regressions.
+
+**Validation:** Sequential locked/offline Cargo validation covered six targeted tab tests and all library, binary, integration and example targets (1,714 passed, 44 ignored), plus 335 doctests. Package formatting, all-targets/all-features Clippy with `-D warnings`, the demo build and Git whitespace checks passed. Raster checks exercised light and dark themes at 1x, 1.5x and 2x. Reviewed `tabs` and `tabs_rtl` via Xephyr/X11 with software OpenGL at 800×600 and 320×450; exercised horizontal and vertical wheel scrolling, disabled clicks, activation of revealed tabs, Home navigation and theme switching. No real screen-reader, Wayland or non-Linux runtime validation. No version, dependency, lockfile or generated-file changes.
+
 ## [2026-12-07T01:53:01-03:00] - Prepare the Shortcut Tooltip Fix Commit - 0.55.1
 
 **Context:** Commit the shortcut tooltip dismissal fix as Rutter 0.55.1.

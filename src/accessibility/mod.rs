@@ -420,8 +420,8 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             }
             | Widget::ComboBox { .. }
             | Widget::ComboBoxWith { .. } => self.collect_search_bar(widget, frame, path),
-            Widget::TabBar { tabs, active, .. } | Widget::TabBarWith { tabs, active, .. } => {
-                tab_bar::collect(self, widget, tabs, *active, frame, path)
+            Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+                tab_bar::collect(self, widget, frame, path)
             }
             Widget::InteractiveVirtualListContent {
                 item_height, items, ..
@@ -1513,7 +1513,9 @@ fn leaf_role<Msg>(widget: &Widget<Msg>) -> Option<Role> {
         Widget::Clock { .. } => Role::TextRun,
         Widget::Select { .. } | Widget::SelectWith { .. } => Role::ComboBox,
         Widget::ProgressBar { .. } | Widget::Spinner { .. } => Role::ProgressIndicator,
-        Widget::TabBar { .. } | Widget::TabBarWith { .. } => Role::TabList,
+        Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+            Role::TabList
+        }
         Widget::Toast { visible: true, .. } => Role::Status,
         Widget::CarouselView { .. }
         | Widget::InteractiveCarouselView { .. }

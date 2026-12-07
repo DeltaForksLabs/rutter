@@ -300,8 +300,8 @@ impl WidgetIdVisitor {
     ) -> WidgetIdResult {
         let Some(origin) = origin else { return Ok(()) };
         match widget {
-            Widget::TabBar { tabs, .. } | Widget::TabBarWith { tabs, .. } => {
-                self.register_tabs(widget, tabs.len(), origin)
+            Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+                self.register_tabs(widget, widget.tab_bar_view().unwrap().items.len(), origin)
             }
             Widget::Dialog { .. } => {
                 self.register_dialog(widget, DialogAction::Confirm, origin)?;
@@ -460,6 +460,15 @@ impl WidgetIdVisitor {
         count: usize,
         origin: WidgetIdOrigin,
     ) -> WidgetIdResult {
+        let viewport =
+            crate::widgets::tab_bar::viewport_id(widget.resolved_id(&self.path).unwrap());
+        self.insert_subwidget(
+            viewport,
+            WidgetIdTag::TabViewport,
+            "TabViewport",
+            &[],
+            origin,
+        )?;
         for index in 0..count {
             if let Some(value) = widget.tab_focus_id(&self.path, index) {
                 self.insert_subwidget(value, WidgetIdTag::Tab, "Tab", &[index], origin)?;

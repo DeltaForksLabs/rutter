@@ -10,6 +10,8 @@ use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::keyboard::{KeyCode, KeyLocation, PhysicalKey};
 
 mod scroll;
+#[path = "tab_bar_tests.rs"]
+mod tabs;
 
 const WINDOW: WindowId = WindowId::from_raw(1);
 const PAGE: (u32, u32) = (320, 240);

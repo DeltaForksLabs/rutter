@@ -132,9 +132,15 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.55.1.** This patch fixes [shortcut tooltips](#keyboard-keycaps-kbd)
-that stayed visible after clicking away from a focused control. The tooltip
-closes without clearing focus, and Tab still reveals it.
+**Current version: 0.56.0.** [Tabs](#tabs) now support wheel scrolling,
+vertical orientation, a `Pill` style, per-item disabled states, decorative SVG
+icons, and RTL navigation. Existing tab constructors are unchanged; exhaustive
+matches on `Widget` must handle `Widget::TabBarConfigured`. No new dependencies
+or data migration are required.
+
+**Version 0.55.1** fixed [shortcut tooltips](#keyboard-keycaps-kbd) that stayed
+visible after clicking away from a focused control. The tooltip closes without
+clearing focus, and Tab still reveals it.
 
 **Version 0.55.0** added [Kbd](#keyboard-keycaps-kbd)
 for passive shortcut hints, including inside text fields, buttons, and tooltips.
@@ -473,6 +479,7 @@ cargo run -- drag_drop
 cargo run -- progress
 cargo run -- scroll
 cargo run -- tabs
+cargo run -- tabs_rtl
 cargo run -- accordion
 cargo run -- dialog
 cargo run -- modal_toast
@@ -1557,6 +1564,42 @@ constrained mixed-script labels and a passive badge inside a button.
 `RutterContext::Badge` variants require downstream exhaustive matches to add an
 arm. Existing identity tags are unchanged; Badge appends a new tag. No new
 `WidgetState` variant, dependencies, lockfile changes or data migration are needed.
+
+### Tabs
+
+`Widget::tab_bar` and `Widget::tab_bar_with` render horizontal line tabs.
+Use `Widget::tab_bar_configured` to add decorative SVG icons, disable specific
+items, choose a vertical strip, or use the rounded `Pill` selection style.
+Selection is controlled by the app, which also owns the panel content.
+
+```rust
+use rutter::{TabBarOptions, TabItem, TabOrientation, TabVariant, Widget};
+use taffy::prelude::*;
+
+let items = [TabItem::new("Overview"), TabItem::new("Billing").disabled(true)];
+let tabs: Widget<'_, usize> = Widget::tab_bar_configured(
+    &items,
+    0,
+    |index| index,
+    TabBarOptions { orientation: TabOrientation::Vertical, variant: TabVariant::Pill },
+    Style { size: Size::from_lengths(176.0, 120.0), ..Style::default() },
+);
+```
+
+- Wheel over an overflowing strip to reveal more tabs without changing
+  selection. Horizontal strips also accept horizontal trackpad input. At a
+  scroll boundary, the containing scroll view can take over.
+- Tab moves focus without changing selection. Arrow keys move and select,
+  skipping disabled items; use Left/Right in a horizontal strip, Up/Down in
+  a vertical strip, and Home/End to reach the first/last enabled item.
+- In RTL, horizontal tabs, Left/Right navigation and icon placement are
+  mirrored, while vertical tabs remain top-to-bottom. Callbacks and
+  accessibility IDs still use the original indices. Long labels may
+  ellipsize visually but keep their full accessible names.
+
+Run `cargo run -- tabs` or `cargo run -- tabs_rtl` to try both directions.
+Existing tab constructors are unchanged. Exhaustive matches on `Widget`
+must account for the new `Widget::TabBarConfigured` variant.
 
 ### Keyboard Keycaps (Kbd)
 

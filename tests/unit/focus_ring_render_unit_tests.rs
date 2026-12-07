@@ -1,6 +1,6 @@
-use super::{LayoutDirection, SkiaRect, TabbarRenderInput, Theme, draw_focus_outline, draw_tabbar};
+use super::{ImageRenderCache, LayoutDirection, SkiaRect, Theme, draw_focus_outline, tab_bar};
+use crate::widgets::tab_bar::{TabBarView, TabItems};
 use skia_safe::surfaces;
-use std::collections::HashMap;
 
 #[test]
 fn focus_ring_is_compact_and_visible_in_both_themes_at_supported_scales() {
@@ -49,16 +49,21 @@ fn selected_tab_uses_only_its_underline_even_when_focused() {
                         .unwrap();
                         let canvas = surface.canvas();
                         canvas.scale((scale, scale));
-                        draw_tabbar(TabbarRenderInput {
+                        tab_bar::draw(tab_bar::TabBarPaint {
                             canvas,
-                            tabs: &["Overview", "Details"],
-                            active,
+                            view: TabBarView {
+                                items: TabItems::Labels(&["Overview", "Details"]),
+                                active,
+                                options: Default::default(),
+                            },
                             direction,
-                            focused_tab,
+                            offset: 0.0,
+                            focus: focused_tab,
                             size: (width, 48.0),
                             mouse: (-10.0, -10.0).into(),
-                            font_cache: &mut HashMap::new(),
+                            image_cache: &mut ImageRenderCache::default(),
                             theme: &theme,
+                            scale,
                         });
                         surface
                     };

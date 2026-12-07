@@ -35,6 +35,7 @@
 //   cargo run -- search_bar
 //   cargo run -- slider
 //   cargo run -- tabs
+//   cargo run -- tabs_rtl
 //   cargo run -- table
 //   cargo run -- table_of_contents
 //   cargo run -- kbd
@@ -90,6 +91,7 @@ fn main() {
         "search_bar" => widget_examples::search_bar_demo::run(),
         "slider" => widget_examples::slider_demo::run(),
         "tabs" => widget_examples::tab_demo::run(),
+        "tabs_rtl" => widget_examples::tab_demo::run_rtl(),
         "table" => widget_examples::table_demo::run(),
         "table_of_contents" => widget_examples::table_of_contents_demo::run(),
         "kbd" => widget_examples::kbd_demo::run(),

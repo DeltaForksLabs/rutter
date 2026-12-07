@@ -206,7 +206,9 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         Widget::Tooltip { .. } | Widget::TooltipWithKbd { .. } => Kind::Tooltip,
         Widget::Accordion { expanded: true, .. } => Kind::AccordionExpanded,
         Widget::Accordion { .. } => Kind::AccordionCollapsed,
-        Widget::TabBar { .. } | Widget::TabBarWith { .. } => Kind::TabBar,
+        Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+            Kind::TabBar
+        }
         Widget::Modal { visible: true, .. } => Kind::ModalVisible,
         Widget::Modal { .. } => Kind::ModalHidden,
         Widget::Drawer { open: true, .. } => Kind::DrawerOpen,

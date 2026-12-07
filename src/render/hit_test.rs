@@ -16,13 +16,16 @@ use crate::i18n::LayoutDirection;
 use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
 use crate::render::RichTextResources;
 use crate::render::counter::{CounterSegment, counter_segment_at};
-use crate::render::{TabBarGeometry, node_layout_direction, slider_track};
+use crate::render::{node_layout_direction, slider_track};
 use crate::widget::drawer::{DrawerPanel, handle_rect};
 use crate::widget::{
     DialogAction, DialogPosition, POPOVER_GAP, POPOVER_VIEWPORT_MARGIN, Widget,
     pop_interactive_virtual_item_path, push_interactive_virtual_item_path,
 };
 use crate::widgets::carousel::geometry::carousel_item_frames;
+use crate::widgets::tab_bar::{
+    TabBarGeometry, viewport_id, viewport_offset, viewport_state, wheel_delta as tab_wheel_delta,
+};
 use crate::widgets::table::{
     TableCellTarget, TableHit, TableLayoutDirection, TableModel, TableOptions, TableState,
     allocate_column_widths, calculate_viewport, hit_test as hit_test_table, minimum_content_width,
@@ -1079,15 +1082,22 @@ fn hit_test_impl<Msg: Clone>(
             }
             None
         }
-        Widget::TabBar { tabs, .. } | Widget::TabBarWith { tabs, .. } => {
+        Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+            let view = widget.tab_bar_view()?;
+            let id = widget.resolved_id(path)?;
             let geometry = TabBarGeometry::new(
                 (layout.size.width, layout.size.height),
-                tabs.len(),
+                view.items.len(),
+                view.options.orientation,
                 node_layout_direction(taffy, node_id),
             );
-            let idx = geometry.index_at(mouse.x - abs_pos.x)?;
+            let offset = viewport_offset(widget_states, id);
+            let idx = geometry.index_at(mouse - abs_pos, offset)?;
+            if view.items.get(idx)?.disabled {
+                return None;
+            }
             Some(HitResult::TabPress {
-                id: widget.resolved_id(path).unwrap(),
+                id,
                 focus_id: widget.tab_focus_id(path, idx).unwrap(),
                 index: idx,
             })
@@ -2103,8 +2113,10 @@ fn collect_stateful_ids_impl<Msg>(
             indeterminate: true,
             ..
         } => out.push((widget.resolved_id(path).unwrap(), "anim")),
-        Widget::TabBar { .. } | Widget::TabBarWith { .. } => {
-            out.push((widget.resolved_id(path).unwrap(), "tab"))
+        Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+            let owner = widget.resolved_id(path).unwrap();
+            out.push((owner, "tab"));
+            out.push((viewport_id(owner), "tab_viewport"));
         }
         Widget::Toast { .. } => out.push((widget.resolved_id(path).unwrap(), "toast")),
         Widget::ContextMenu { child, .. } => {
@@ -2878,8 +2890,29 @@ pub fn find_scroll_focus<Msg>(
     abs: Point,
     widget_states: &HashMap<u64, WidgetState>,
 ) -> Option<u64> {
+    find_scroll_focus_with_motion(widget, taffy, node_id, mouse, abs, widget_states, None)
+}
+
+pub(crate) fn find_scroll_focus_with_motion<Msg>(
+    widget: &Widget<Msg>,
+    taffy: &TaffyTree<RutterContext>,
+    node_id: NodeId,
+    mouse: Point,
+    abs: Point,
+    widget_states: &HashMap<u64, WidgetState>,
+    wheel: Option<(f32, f32)>,
+) -> Option<u64> {
     let mut path = Vec::new();
-    match find_scroll_focus_impl(widget, taffy, node_id, mouse, abs, widget_states, &mut path)? {
+    match find_scroll_focus_impl(
+        widget,
+        taffy,
+        node_id,
+        mouse,
+        abs,
+        widget_states,
+        wheel,
+        &mut path,
+    )? {
         ScrollFocusHit::Target(id) => Some(id),
         ScrollFocusHit::Blocked => None,
     }
@@ -3324,6 +3357,7 @@ fn find_context_menu_target_impl<Msg>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn find_scroll_focus_impl<Msg>(
     widget: &Widget<Msg>,
     taffy: &TaffyTree<RutterContext>,
@@ -3331,6 +3365,7 @@ fn find_scroll_focus_impl<Msg>(
     mouse: Point,
     abs: Point,
     widget_states: &HashMap<u64, WidgetState>,
+    wheel: Option<(f32, f32)>,
     path: &mut Vec<usize>,
 ) -> Option<ScrollFocusHit> {
     let widget = widget.without_direction_provider();
@@ -3357,8 +3392,16 @@ fn find_scroll_focus_impl<Msg>(
                 .unwrap_or(0.0);
             path.push(0);
             let child_abs = Point::new(abs_pos.x, abs_pos.y - offset_y);
-            let result =
-                find_scroll_focus_impl(child, taffy, ids[0], mouse, child_abs, widget_states, path);
+            let result = find_scroll_focus_impl(
+                child,
+                taffy,
+                ids[0],
+                mouse,
+                child_abs,
+                widget_states,
+                wheel,
+                path,
+            );
             path.pop();
             result.or(Some(ScrollFocusHit::Target(resolved_id)))
         }
@@ -3370,8 +3413,24 @@ fn find_scroll_focus_impl<Msg>(
             mouse,
             abs_pos,
             widget_states,
+            wheel,
             path,
         ),
+        Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+            // A tab strip accepts wheel input only when it can move in that
+            // direction; otherwise let the surrounding ScrollView handle it.
+            let delta = tab_wheel_delta(
+                widget.tab_bar_view()?.options.orientation,
+                node_layout_direction(taffy, node_id),
+                wheel?,
+            );
+            let id = widget.resolved_id(path)?;
+            let state = viewport_state(widget_states, id)?;
+            let moves = delta.is_finite()
+                && ((delta > 0.0 && state.offset_y < state.max_offset())
+                    || (delta < 0.0 && state.offset_y > 0.0));
+            moves.then_some(ScrollFocusHit::Target(id))
+        }
         Widget::Table { .. } => Some(ScrollFocusHit::Target(widget.resolved_id(path).unwrap())),
         Widget::VirtualList { .. }
         | Widget::VirtualListContent { .. }
@@ -3402,6 +3461,7 @@ fn find_scroll_focus_impl<Msg>(
                     mouse,
                     abs_pos,
                     widget_states,
+                    wheel,
                     path,
                 );
                 path.pop();
@@ -3432,6 +3492,7 @@ fn find_scroll_focus_impl<Msg>(
                 mouse,
                 panel.body_origin(),
                 widget_states,
+                wheel,
                 path,
             );
             path.pop();
@@ -3451,8 +3512,16 @@ fn find_scroll_focus_impl<Msg>(
                 return None;
             }
             path.push(0);
-            let result =
-                find_scroll_focus_impl(child, taffy, ids[0], mouse, abs_pos, widget_states, path);
+            let result = find_scroll_focus_impl(
+                child,
+                taffy,
+                ids[0],
+                mouse,
+                abs_pos,
+                widget_states,
+                wheel,
+                path,
+            );
             path.pop();
             result
         }
@@ -3467,6 +3536,7 @@ fn find_scroll_focus_impl<Msg>(
                 mouse,
                 abs_pos,
                 widget_states,
+                wheel,
                 path,
             );
             path.pop();
@@ -3485,6 +3555,7 @@ fn table_of_contents_scroll_focus<Msg>(
     mouse: Point,
     table_abs: Point,
     widget_states: &HashMap<u64, WidgetState>,
+    wheel: Option<(f32, f32)>,
     path: &mut Vec<usize>,
 ) -> Option<ScrollFocusHit> {
     let table_id = widget.resolved_id(path)?;
@@ -3532,6 +3603,7 @@ fn table_of_contents_scroll_focus<Msg>(
         mouse,
         Point::new(viewport_abs.x, viewport_abs.y - offset_y),
         widget_states,
+        wheel,
         path,
     );
     path.pop();

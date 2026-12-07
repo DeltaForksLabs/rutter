@@ -17,6 +17,7 @@ pub(crate) mod kbd;
 pub mod menubar;
 pub mod rich_text;
 pub mod search;
+pub mod tab_bar;
 pub mod table;
 pub mod table_of_contents;
 pub mod time;

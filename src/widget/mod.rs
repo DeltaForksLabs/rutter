@@ -25,6 +25,7 @@ use crate::widgets::carousel::CarouselConfig;
 use crate::widgets::dropdown_menu::{DropdownMenuEntry, entry_at_path, flatten_entry_paths};
 use crate::widgets::rich_text::RichText;
 use crate::widgets::search::{SearchSuggestions, SearchSuggestionsWith};
+use crate::widgets::tab_bar::{TabBarOptions, TabBarView, TabItem, TabItems};
 use crate::widgets::table::{TableColumnKey, TableModel, TableOptions, TableRowKey};
 use crate::widgets::table_of_contents::{
     HeadingLevel, TableOfContentsAccordion, TableOfContentsOptions,
@@ -586,6 +587,7 @@ pub(crate) enum WidgetIdTag {
     AvatarMember = 61,
     AvatarCounter = 62,
     Drawer = 63,
+    TabViewport = 64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1113,6 +1115,15 @@ pub enum Widget<'a, Msg> {
         tabs: &'a [&'a str],
         active: usize,
         on_change: ChangeCallback<usize, Msg>,
+        style: Style,
+    },
+    /// Native tab bar with rich items; use [`Widget::tab_bar_configured`].
+    TabBarConfigured {
+        id: u64,
+        tabs: &'a [TabItem<'a>],
+        active: usize,
+        on_change: ChangeCallback<usize, Msg>,
+        options: TabBarOptions,
         style: Style,
     },
     Modal {
@@ -2496,6 +2507,27 @@ impl<'a, Msg> Widget<'a, Msg> {
         }
     }
 
+    /// Creates a controlled tab bar with optional SVG icons, per-item disabled
+    /// states and configurable orientation and appearance. `active` and the
+    /// callback use the original item indices, including disabled items.
+    /// Allocate a bounded width and height via `style`; panels are app-owned.
+    pub fn tab_bar_configured(
+        tabs: &'a [TabItem<'a>],
+        active: usize,
+        on_change: impl Fn(usize) -> Msg + Send + Sync + 'static,
+        options: TabBarOptions,
+        style: Style,
+    ) -> Self {
+        Self::TabBarConfigured {
+            id: AUTO_ID,
+            tabs,
+            active,
+            on_change: ChangeCallback::new(on_change),
+            options,
+            style,
+        }
+    }
+
     /// Adds a zero-flow overlay to its parent. Place it after the parent's
     /// ordinary children; the parent must have a nonzero layout size without it.
     /// A drawer inside the panel body is bounded by its own immediate host.
@@ -3360,6 +3392,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             | Self::Accordion { id: slot, .. }
             | Self::TabBar { id: slot, .. }
             | Self::TabBarWith { id: slot, .. }
+            | Self::TabBarConfigured { id: slot, .. }
             | Self::Modal { id: slot, .. }
             | Self::Drawer { id: slot, .. }
             | Self::Dialog { id: slot, .. }
@@ -3486,9 +3519,9 @@ impl<'a, Msg> Widget<'a, Msg> {
             }
             Self::Table { id, .. } => (Some(*id), WidgetIdTag::Table, "Table"),
             Self::Accordion { id, .. } => (Some(*id), WidgetIdTag::Accordion, "Accordion"),
-            Self::TabBar { id, .. } | Self::TabBarWith { id, .. } => {
-                (Some(*id), WidgetIdTag::TabBar, "TabBar")
-            }
+            Self::TabBar { id, .. }
+            | Self::TabBarWith { id, .. }
+            | Self::TabBarConfigured { id, .. } => (Some(*id), WidgetIdTag::TabBar, "TabBar"),
             Self::Modal { id, .. } => (Some(*id), WidgetIdTag::Modal, "Modal"),
             Self::Drawer { id, .. } => (Some(*id), WidgetIdTag::Drawer, "Drawer"),
             Self::Dialog { id, .. } => (Some(*id), WidgetIdTag::Dialog, "Dialog"),
@@ -3576,6 +3609,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             | Self::Accordion { .. }
             | Self::TabBar { .. }
             | Self::TabBarWith { .. }
+            | Self::TabBarConfigured { .. }
             | Self::CarouselView { .. }
             | Self::CarouselViewWith { .. }
             | Self::InteractiveCarouselViewWith { .. }
@@ -3604,13 +3638,34 @@ impl<'a, Msg> Widget<'a, Msg> {
         }
     }
 
+    pub(crate) fn tab_bar_view(&self) -> Option<TabBarView<'_>> {
+        match self {
+            Self::TabBar { tabs, active, .. } | Self::TabBarWith { tabs, active, .. } => {
+                Some(TabBarView {
+                    items: TabItems::Labels(tabs),
+                    active: *active,
+                    options: TabBarOptions::default(),
+                })
+            }
+            Self::TabBarConfigured {
+                tabs,
+                active,
+                options,
+                ..
+            } => Some(TabBarView {
+                items: TabItems::Items(tabs),
+                active: *active,
+                options: *options,
+            }),
+            _ => None,
+        }
+    }
+
     pub(crate) fn tab_focus_id(&self, path: &[usize], index: usize) -> Option<u64> {
         match self {
-            Self::TabBar { .. } | Self::TabBarWith { .. } => Some(resolve_subwidget_id(
-                self.resolved_id(path)?,
-                WidgetIdTag::Tab,
-                index,
-            )),
+            Self::TabBar { .. } | Self::TabBarWith { .. } | Self::TabBarConfigured { .. } => Some(
+                resolve_subwidget_id(self.resolved_id(path)?, WidgetIdTag::Tab, index),
+            ),
             _ => None,
         }
     }

@@ -32,6 +32,7 @@ pub(crate) mod search_overlay;
 pub(crate) mod select_overlay;
 mod shortcut_tooltip;
 mod svg;
+mod tab_bar;
 mod table;
 mod table_of_contents;
 pub mod text;
@@ -2194,19 +2195,26 @@ fn draw_widgets_impl<'w, Msg>(
                 canvas.restore();
             }
         }
-        Widget::TabBar { tabs, active, .. } | Widget::TabBarWith { tabs, active, .. } => {
-            let focused_tab =
-                (0..tabs.len()).find(|index| focused_id == widget.tab_focus_id(path, *index));
-            draw_tabbar(TabbarRenderInput {
+        Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+            let view = widget.tab_bar_view().unwrap();
+            let focus = focused_id.and_then(|id| {
+                (0..view.items.len()).find(|index| Some(id) == widget.tab_focus_id(path, *index))
+            });
+            let offset = crate::widgets::tab_bar::viewport_offset(
+                widget_states,
+                widget.resolved_id(path).unwrap(),
+            );
+            tab_bar::draw(tab_bar::TabBarPaint {
                 canvas,
-                tabs,
-                active: *active,
+                view,
                 direction: node_layout_direction(taffy, node),
-                focused_tab,
+                offset,
+                focus,
                 size,
                 mouse: local_mouse,
-                font_cache,
+                image_cache,
                 theme,
+                scale,
             });
         }
         Widget::Accordion {
@@ -3139,138 +3147,6 @@ fn begin_rounded_container_clip(canvas: &Canvas, size: (f32, f32), radius: f32) 
     canvas.save();
     canvas.clip_rrect(rrect(size, radius), None, true);
     true
-}
-
-pub(crate) struct TabBarGeometry {
-    size: (f32, f32),
-    count: usize,
-    tab_width: f32,
-    direction: LayoutDirection,
-}
-
-impl TabBarGeometry {
-    pub(crate) fn new(size: (f32, f32), count: usize, direction: LayoutDirection) -> Self {
-        Self {
-            size,
-            count,
-            tab_width: size.0 / count.max(1) as f32,
-            direction,
-        }
-    }
-
-    pub(crate) fn rect(&self, index: usize) -> SkiaRect {
-        let offset = index as f32 * self.tab_width;
-        let x = self.direction.inline_x(self.size.0, offset, self.tab_width);
-        SkiaRect::from_xywh(x, 0.0, self.tab_width, self.size.1)
-    }
-
-    fn index_at(&self, x: f32) -> Option<usize> {
-        let last = self.count.checked_sub(1)?;
-        if self.tab_width <= 0.0 {
-            return None;
-        }
-        let physical_index = ((x / self.tab_width).floor() as usize).min(last);
-        Some(match self.direction {
-            LayoutDirection::Ltr => physical_index,
-            LayoutDirection::Rtl => last - physical_index,
-        })
-    }
-}
-
-struct TabbarRenderInput<'a> {
-    canvas: &'a Canvas,
-    tabs: &'a [&'a str],
-    active: usize,
-    direction: LayoutDirection,
-    focused_tab: Option<usize>,
-    size: (f32, f32),
-    mouse: Point,
-    font_cache: &'a mut HashMap<(String, u32), Font>,
-    theme: &'a Theme,
-}
-
-fn draw_tabbar(input: TabbarRenderInput<'_>) {
-    let TabbarRenderInput {
-        canvas,
-        tabs,
-        active,
-        direction,
-        focused_tab,
-        size,
-        mouse,
-        font_cache,
-        theme,
-    } = input;
-    if tabs.is_empty() {
-        return;
-    }
-    let geometry = TabBarGeometry::new(size, tabs.len(), direction);
-    let bar_h = 2.0_f32;
-
-    let mut bg = Paint::default();
-    bg.set_color(theme.surface);
-    bg.set_anti_alias(true);
-    canvas.draw_rect(SkiaRect::from_xywh(0.0, 0.0, size.0, size.1), &bg);
-
-    let mut border = Paint::default();
-    border.set_color(Theme::alpha(theme.on_surface, 30));
-    border.set_style(paint::Style::Stroke);
-    border.set_stroke_width(1.0);
-    canvas.draw_line((0.0, size.1 - 0.5), (size.0, size.1 - 0.5), &border);
-
-    for (i, tab) in tabs.iter().enumerate() {
-        let rect = geometry.rect(i);
-        let tab_w = rect.width();
-        let hov = rect.contains(mouse);
-        // The active tab already has an underline; retain the outline only
-        // when keyboard focus needs to identify a different, unselected tab.
-        if focused_tab == Some(i) && i != active {
-            draw_focus_outline(
-                canvas,
-                SkiaRect::from_xywh(
-                    rect.left + 3.0,
-                    3.0,
-                    (tab_w - 6.0).max(0.0),
-                    (size.1 - 7.0).max(0.0),
-                ),
-                theme.radius_sm,
-                theme,
-            );
-        }
-        let tc = if i == active {
-            theme.primary
-        } else if hov {
-            theme.on_surface
-        } else {
-            Theme::alpha(theme.on_surface, 140)
-        };
-        let f = get_cached_font(font_cache, "sans-serif", theme.font_body);
-        let mut p = Paint::default();
-        p.set_color(tc);
-        p.set_anti_alias(true);
-        let tw = measure_single_line_text(&f, tab, &p);
-        let x = rect.left + (tab_w - tw) / 2.0;
-        let y = size.1 / 2.0 + theme.font_body / 3.0;
-        draw_single_line_text(canvas, tab, (x, y), &f, &p);
-    }
-
-    let mut up = Paint::default();
-    up.set_color(theme.primary);
-    up.set_anti_alias(true);
-    let active_rect = geometry.rect(active);
-    canvas.draw_rrect(
-        RRect::new_rect_xy(
-            SkiaRect::from_xywh(
-                active_rect.left + 4.0,
-                size.1 - bar_h,
-                active_rect.width() - 8.0,
-                bar_h,
-            ),
-            1.0,
-            1.0,
-        ),
-        &up,
-    );
 }
 
 struct TextInputRenderInput<'a> {

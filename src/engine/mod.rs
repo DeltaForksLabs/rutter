@@ -467,9 +467,11 @@ fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path:
         Widget::Custom { widget: custom, .. } if custom.interaction().supports_keyboard() => {
             out.push(widget.keyboard_focus_id(path).unwrap())
         }
-        Widget::TabBar { tabs, .. } | Widget::TabBarWith { tabs, .. } => {
-            for index in 0..tabs.len() {
-                if let Some(focus_id) = widget.tab_focus_id(path, index) {
+        Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+            for (index, item) in widget.tab_bar_view().unwrap().items.iter().enumerate() {
+                if !item.disabled
+                    && let Some(focus_id) = widget.tab_focus_id(path, index)
+                {
                     out.push(focus_id);
                 }
             }
@@ -841,6 +843,8 @@ struct TabRuntime<Msg> {
     on_change: crate::ChangeCallback<usize, Msg>,
     tab_count: usize,
     focus_ids: Vec<u64>,
+    disabled: Vec<bool>,
+    orientation: crate::TabOrientation,
 }
 
 #[derive(Debug, Clone)]
@@ -1289,7 +1293,7 @@ fn widget_state_matches_seed(state: &WidgetState, kind: &str) -> bool {
     matches!(
         (state, kind),
         (WidgetState::Slider(_), "slider")
-            | (WidgetState::Scroll(_), "scroll")
+            | (WidgetState::Scroll(_), "scroll" | "tab_viewport")
             | (WidgetState::Select(_), "select")
             | (WidgetState::Search(_), "search")
             | (WidgetState::Search(_), "combo_box")
@@ -2571,7 +2575,7 @@ impl<A: AppLogic> RutterEngine<A> {
                 .entry(*id)
                 .or_insert_with(|| match *kind {
                     "slider" => WidgetState::Slider(SliderState::default()),
-                    "scroll" => WidgetState::Scroll(ScrollState::default()),
+                    "scroll" | "tab_viewport" => WidgetState::Scroll(ScrollState::default()),
                     "select" => WidgetState::Select(SelectState::default()),
                     "search" => WidgetState::Search(SearchState::default()),
                     "combo_box" => WidgetState::Search(SearchState { dismissed: true, hovered_option: None }),
@@ -3841,12 +3845,16 @@ impl<A: AppLogic> RutterEngine<A> {
                     "accordions",
                 )?;
             }
-            Widget::TabBar { tabs, .. } | Widget::TabBarWith { tabs, .. } => {
+            Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+                let view = widget.tab_bar_view().unwrap();
                 let resolved_id = widget.resolved_id(path).unwrap();
-                let focus_ids = (0..tabs.len())
+                let focus_ids = (0..view.items.len())
                     .filter_map(|index| widget.tab_focus_id(path, index))
                     .collect::<Vec<_>>();
                 for (index, focus_id) in focus_ids.iter().copied().enumerate() {
+                    if view.items.get(index).unwrap().disabled {
+                        continue;
+                    }
                     insert_runtime_entry(
                         &mut runtime_caches.tab_items,
                         focus_id,
@@ -3865,11 +3873,14 @@ impl<A: AppLogic> RutterEngine<A> {
                             Widget::TabBar { on_change, .. } => {
                                 crate::ChangeCallback::from_function(*on_change)
                             }
-                            Widget::TabBarWith { on_change, .. } => on_change.clone(),
+                            Widget::TabBarWith { on_change, .. }
+                            | Widget::TabBarConfigured { on_change, .. } => on_change.clone(),
                             _ => unreachable!(),
                         },
-                        tab_count: tabs.len(),
+                        tab_count: view.items.len(),
                         focus_ids,
+                        disabled: view.items.iter().map(|item| item.disabled).collect(),
+                        orientation: view.options.orientation,
                     },
                     "tab bars",
                 )?;

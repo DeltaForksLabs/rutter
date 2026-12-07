@@ -570,6 +570,7 @@ impl LayoutBlueprint {
             | Widget::Spinner { style, .. }
             | Widget::TabBar { style, .. }
             | Widget::TabBarWith { style, .. }
+            | Widget::TabBarConfigured { style, .. }
             | Widget::DropdownMenu { style, .. }
             | Widget::SearchBar { style, .. }
             | Widget::SearchBarWith { style, .. }

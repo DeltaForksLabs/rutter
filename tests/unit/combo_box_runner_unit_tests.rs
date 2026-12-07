@@ -347,7 +347,7 @@ fn combo_box_ime_commit_filters_and_wheel_consumes_at_window_boundaries() {
     r.engine.last_mouse_pos = Point::new(100.0, 70.0);
     r.engine.active_scroll_id = Some(999);
     assert!(matches!(
-        r.refresh_scroll_target_at_cursor().unwrap(),
+        r.refresh_scroll_target_at_cursor((0.0, 40.0)).unwrap(),
         Some(super::super::WheelPopupTarget::Search(62))
     ));
     assert_eq!(r.engine.active_scroll_id, None);

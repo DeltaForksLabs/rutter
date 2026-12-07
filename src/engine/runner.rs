@@ -43,7 +43,8 @@ use crate::render::dropdown_menu_overlay::{
 };
 use crate::render::hit_test::{
     HitResult, PopoverOverlayHit, ScrollbarAxis, find_context_menu_target_with_metadata,
-    find_scroll_focus, find_scrollbar_drag_hit, hit_test_context_menu_overlay_with_direction,
+    find_scroll_focus, find_scroll_focus_with_motion, find_scrollbar_drag_hit,
+    hit_test_context_menu_overlay_with_direction,
 };
 #[cfg(test)]
 use crate::render::hit_test::{hit_test, hit_test_popover_overlay};
@@ -497,6 +498,34 @@ fn carousel_wheel_delta(delta_x: f32, delta_y: f32, direction: LayoutDirection) 
         LayoutDirection::Ltr => delta_x,
         LayoutDirection::Rtl => -delta_x,
     }
+}
+
+// Outer None means the key belongs elsewhere; inner None means a navigation
+// key reached the end of the enabled tabs.
+fn tab_navigation<Msg>(
+    tabs: &super::TabRuntime<Msg>,
+    key: &Key,
+    current: usize,
+    direction: LayoutDirection,
+) -> Option<Option<usize>> {
+    let enabled = |index: &usize| !tabs.disabled[*index];
+    let mut all = 0..tabs.tab_count;
+    let forward = match key {
+        Key::Named(NamedKey::Home) => return Some(all.find(enabled)),
+        Key::Named(NamedKey::End) => return Some(all.rev().find(enabled)),
+        _ if is_activation_key(key) => return Some(Some(current).filter(enabled)),
+        Key::Named(NamedKey::ArrowUp) => false,
+        Key::Named(NamedKey::ArrowDown) => true,
+        _ if tabs.orientation == crate::TabOrientation::Horizontal => {
+            inline_arrow_forward(key, direction)?
+        }
+        _ => return None,
+    };
+    Some(if forward {
+        (current + 1..tabs.tab_count).find(enabled)
+    } else {
+        (0..current).rev().find(enabled)
+    })
 }
 
 fn virtual_multi_pointer_index<Msg>(id: u64, hit: Option<HitResult<Msg>>) -> Option<usize> {
@@ -1801,6 +1830,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.custom_pointer_capture = None;
             }
             WindowEvent::MouseWheel { delta, .. } if self.engine.drawer_capture.is_none() => {
+                let (delta_x, delta_y) = wheel_deltas(delta, self.engine.scale_factor);
                 let dropdown_target = match self.refresh_dropdown_scroll_target() {
                     Ok(target) => target,
                     Err(error) => {
@@ -1808,14 +1838,13 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                         return;
                     }
                 };
-                let popup_target = match self.refresh_scroll_target_at_cursor() {
+                let popup_target = match self.refresh_scroll_target_at_cursor((delta_x, delta_y)) {
                     Ok(popup_target) => popup_target,
                     Err(error) => {
                         self.terminate_for_error(el, error);
                         return;
                     }
                 };
-                let (delta_x, delta_y) = wheel_deltas(delta, self.engine.scale_factor);
                 if let Some(target) = dropdown_target {
                     let _ = self.scroll_open_dropdown(target, delta_y);
                     self.redraw();
@@ -2220,6 +2249,12 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             .map(|(id, _)| id);
         self.close_dropdowns_except(retained_menu);
         if self.engine.focused_widget_id == focus_id {
+            if reveal
+                && focus_id.is_some_and(|id| self.engine.runtime_caches.tab_items.contains_key(&id))
+            {
+                self.engine.pending_focus_reveal = true;
+                self.engine.layout_dirty = true;
+            }
             return;
         }
         self.engine.cancel_slider_drag();
@@ -2269,27 +2304,37 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn activate_tab_item(&mut self, parent_id: u64, index: usize, focus_id: u64) {
-        let tab = self.engine.runtime_caches.tabs.get(&parent_id).cloned();
-        self.focus_widget(Some(focus_id));
-        if let Some(tab) = tab {
-            A::update(
-                &mut self.engine.app_state,
-                tab.on_change.call(index),
-                &mut self.engine.clipboard,
-            );
-            if let Some(ws) = self.engine.widget_states.get_mut(&parent_id) {
-                let size_ref = self
-                    .engine
-                    .window
-                    .as_ref()
-                    .map(|w| w.surface_size().width as f32 / self.engine.scale_factor)
-                    .unwrap_or(800.0);
-                if let Some(state) = ws.as_tab_mut() {
-                    state.set_active(index, size_ref / tab.tab_count.max(1) as f32);
-                }
-            }
-            self.engine.layout_dirty = true;
+        let Some(tab) = self.engine.runtime_caches.tabs.get(&parent_id) else {
+            return;
+        };
+        if tab.disabled.get(index) != Some(&false)
+            || !self
+                .engine
+                .runtime_caches
+                .drawer_allows_focus(Some(focus_id))
+        {
+            return;
         }
+        let on_change = tab.on_change.clone();
+        let tab_count = tab.tab_count;
+        self.focus_widget(Some(focus_id));
+        A::update(
+            &mut self.engine.app_state,
+            on_change.call(index),
+            &mut self.engine.clipboard,
+        );
+        if let Some(ws) = self.engine.widget_states.get_mut(&parent_id) {
+            let size_ref = self
+                .engine
+                .window
+                .as_ref()
+                .map(|w| w.surface_size().width as f32 / self.engine.scale_factor)
+                .unwrap_or(800.0);
+            if let Some(state) = ws.as_tab_mut() {
+                state.set_active(index, size_ref / tab_count.max(1) as f32);
+            }
+        }
+        self.engine.layout_dirty = true;
     }
 
     fn activate_carousel_item(&mut self, id: u64, index: usize) {
@@ -2384,6 +2429,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
 
     fn refresh_scroll_target_at_cursor(
         &mut self,
+        wheel: (f32, f32),
     ) -> Result<Option<WheelPopupTarget>, RutterRunError> {
         let size = self.engine.window.as_ref().unwrap().surface_size();
         self.engine.try_ensure_widget_states()?;
@@ -2427,13 +2473,14 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             self.engine.active_scroll_id = None;
             return Ok(select_popup);
         }
-        self.engine.active_scroll_id = find_scroll_focus(
+        self.engine.active_scroll_id = find_scroll_focus_with_motion(
             &widget,
             &self.engine.taffy,
             self.engine.last_root_node,
             self.engine.last_mouse_pos,
             Point::new(0.0, 0.0),
             &self.engine.widget_states,
+            Some(wheel),
         );
         Ok(None)
     }
@@ -2467,6 +2514,24 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         let Some(id) = self.engine.active_scroll_id else {
             return false;
         };
+        if let Some(tab) = self.engine.runtime_caches.tabs.get(&id) {
+            let delta = crate::widgets::tab_bar::wheel_delta(
+                tab.orientation,
+                self.engine.control_direction(id),
+                (delta_x, delta_y),
+            );
+            return delta.is_finite()
+                && self
+                    .engine
+                    .widget_states
+                    .get_mut(&crate::widgets::tab_bar::viewport_id(id))
+                    .and_then(WidgetState::as_scroll_mut)
+                    .is_some_and(|state| {
+                        let previous = state.offset_y;
+                        state.scroll_by(delta);
+                        state.offset_y != previous
+                    });
+        }
         if let Some(runtime) = self.engine.runtime_caches.carousels.get(&id).cloned() {
             return self.scroll_carousel(id, delta_x, delta_y, &runtime);
         }
@@ -2928,30 +2993,15 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             }
         }
 
-        if let Some(tab_item) = self.engine.runtime_caches.tab_items.get(&fid).cloned()
-            && let Some(tab) = self
-                .engine
-                .runtime_caches
-                .tabs
-                .get(&tab_item.parent_id)
-                .cloned()
-            && tab.tab_count > 0
+        if let Some(tab_item) = self.engine.runtime_caches.tab_items.get(&fid)
+            && let Some(tab) = self.engine.runtime_caches.tabs.get(&tab_item.parent_id)
         {
-            let previous = tab_item.index.saturating_sub(1);
-            let next = (tab_item.index + 1).min(tab.tab_count - 1);
-            let next_index = match key {
-                Key::Named(NamedKey::ArrowUp) => Some(previous),
-                Key::Named(NamedKey::ArrowDown) => Some(next),
-                Key::Named(NamedKey::Home) => Some(0),
-                Key::Named(NamedKey::End) => Some(tab.tab_count - 1),
-                _ if is_activation_key(key) => Some(tab_item.index),
-                _ => inline_arrow_forward(key, self.engine.control_direction(tab_item.parent_id))
-                    .map(|forward| if forward { next } else { previous }),
-            };
-            if let Some(next_index) = next_index {
-                let next_focus_id = tab.focus_ids.get(next_index).copied().unwrap_or(fid);
-                self.activate_tab_item(tab_item.parent_id, next_index, next_focus_id);
-                self.redraw();
+            let direction = self.engine.control_direction(tab_item.parent_id);
+            if let Some(next) = tab_navigation(tab, key, tab_item.index, direction) {
+                if let Some(index) = next {
+                    self.activate_tab_item(tab_item.parent_id, index, tab.focus_ids[index]);
+                    self.redraw();
+                }
                 return true;
             }
         }

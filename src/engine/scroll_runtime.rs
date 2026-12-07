@@ -20,6 +20,7 @@ use crate::widget::{
     push_interactive_virtual_item_path,
 };
 use crate::widgets::carousel::geometry::carousel_item_frames;
+use crate::widgets::tab_bar::{TabBarGeometry, viewport_id};
 use crate::widgets::table_of_contents::layout_nodes;
 
 #[cfg(test)]
@@ -142,6 +143,53 @@ struct GeometryPass<'a> {
 }
 
 impl GeometryPass<'_> {
+    fn tab_bar<Msg>(
+        &mut self,
+        widget: &Widget<'_, Msg>,
+        node: NodeId,
+        frame: Rect,
+        visible: bool,
+    ) -> Option<Rect> {
+        let view = widget.tab_bar_view()?;
+        let owner = widget.resolved_id(&self.path)?;
+        let geometry = TabBarGeometry::new(
+            (frame.width(), frame.height()),
+            view.items.len(),
+            view.options.orientation,
+            crate::render::node_layout_direction(self.taffy, node),
+        );
+        let focused = view.items.iter().enumerate().find_map(|(index, item)| {
+            let id = widget.tab_focus_id(&self.path, index)?;
+            if !visible || item.disabled {
+                self.geometry.hidden_focus.insert(id);
+                return None;
+            }
+            (Some(id) == self.focus).then_some(index)
+        });
+        let active_changed = self
+            .states
+            .get_mut(&owner)
+            .and_then(WidgetState::as_tab_mut)
+            .is_some_and(|state| {
+                let changed = state.active != view.active;
+                state.set_active(view.active, geometry.item_extent());
+                changed
+            });
+        if let Some(state) = self
+            .states
+            .get_mut(&viewport_id(owner))
+            .and_then(WidgetState::as_scroll_mut)
+        {
+            let reveal = focused
+                .filter(|_| self.reveal)
+                .or_else(|| active_changed.then_some(view.active));
+            geometry.sync_viewport(state, reveal);
+        }
+        // Reveal this bar through its scroll ancestors, independent of its
+        // internally clipped items. All enabled tabs stay keyboard reachable.
+        focused.map(|_| frame)
+    }
+
     fn visit<Msg>(
         &mut self,
         widget: &Widget<'_, Msg>,
@@ -373,17 +421,8 @@ impl GeometryPass<'_> {
                     .child(child, self.first(node)?, absolute, clip, visible, 0)
                     .or(target);
             }
-            Widget::TabBar { tabs, .. } | Widget::TabBarWith { tabs, .. } => {
-                for index in 0..tabs.len() {
-                    if let Some(id) = widget.tab_focus_id(&self.path, index) {
-                        if !visible {
-                            self.geometry.hidden_focus.insert(id);
-                        }
-                        if visible && Some(id) == self.focus {
-                            target = Some(frame);
-                        }
-                    }
-                }
+            Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
+                target = self.tab_bar(widget, node, frame, visible).or(target);
             }
             Widget::Menubar { model, .. } => {
                 let owner = widget.resolved_id(&self.path)?;

@@ -452,6 +452,7 @@ fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<Table
         | Widget::Spacer { .. }
         | Widget::TabBar { .. }
         | Widget::TabBarWith { .. }
+        | Widget::TabBarConfigured { .. }
         | Widget::Toast { .. }
         | Widget::DropdownMenu { .. }
         | Widget::Breadcrumb { .. }
