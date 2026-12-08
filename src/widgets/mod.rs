@@ -21,3 +21,4 @@ pub mod tab_bar;
 pub mod table;
 pub mod table_of_contents;
 pub mod time;
+pub mod toast;

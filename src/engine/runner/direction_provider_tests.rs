@@ -12,6 +12,8 @@ use winit::keyboard::{KeyCode, KeyLocation, PhysicalKey};
 mod scroll;
 #[path = "tab_bar_tests.rs"]
 mod tabs;
+#[path = "toast_tests.rs"]
+mod toasts;
 
 const WINDOW: WindowId = WindowId::from_raw(1);
 const PAGE: (u32, u32) = (320, 240);

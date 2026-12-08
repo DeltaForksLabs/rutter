@@ -27,6 +27,7 @@ pub mod widget_state;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use arboard::Clipboard;
@@ -102,10 +103,20 @@ use crate::widgets::table_of_contents::{
     TableOfContentsLayoutNodes, collect_entries, entry_offset_y, layout_nodes,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum ToastRuntimeUpdate {
-    EnsureVisible { id: u64, duration_ms: u32 },
-    Dismiss { id: u64 },
+    Rich {
+        id: u64,
+        duration_ms: u32,
+        task: Option<(crate::ToastPromise, crate::ToastPhase)>,
+    },
+    EnsureVisible {
+        id: u64,
+        duration_ms: u32,
+    },
+    Dismiss {
+        id: u64,
+    },
 }
 
 const SMOOTH_SCROLL_DURATION: std::time::Duration = std::time::Duration::from_millis(250);
@@ -206,6 +217,18 @@ fn collect_toast_runtime_updates_impl<Msg>(
     let widget = widget.without_direction_provider();
     match widget {
         Widget::Disabled { child } => collect_toast_runtime_updates_impl(child, out, path),
+        Widget::ToastWith { spec, .. } => {
+            let id = widget.resolved_id(path).unwrap();
+            if spec.visible {
+                out.push(ToastRuntimeUpdate::Rich {
+                    id,
+                    duration_ms: spec.duration_ms(),
+                    task: spec.task.clone(),
+                });
+            } else {
+                out.push(ToastRuntimeUpdate::Dismiss { id });
+            }
+        }
         Widget::Toast {
             visible,
             duration_ms,
@@ -281,6 +304,10 @@ fn collect_focus_order_with_drawer<Msg>(
     }
     collect_focus_order_impl(widget, out, &mut path);
     false
+}
+
+pub(crate) fn has_overlay_focus_scope<Msg>(widget: &Widget<'_, Msg>) -> bool {
+    collect_overlay_focus_scope(widget, &mut Vec::new(), &mut Vec::new(), &mut None)
 }
 
 fn collect_overlay_focus_scope<Msg>(
@@ -962,6 +989,8 @@ struct WidgetRuntimeCaches<Msg: Clone> {
     table_targets: HashMap<u64, TableAccessibilityTarget>,
     virtual_multi_selections: HashMap<u64, VirtualMultiSelectionRuntime<Msg>>,
     toast_dismiss: HashMap<u64, Msg>,
+    toast_actions: HashMap<u64, Msg>,
+    toast_frames: Vec<crate::render::toast::ToastFrame>,
     popover_dismiss: HashMap<u64, Msg>,
     pub(crate) pointer_regions: HashMap<u64, PointerRegionRuntime<Msg>>,
 }
@@ -1024,6 +1053,8 @@ impl<Msg: Clone> Default for WidgetRuntimeCaches<Msg> {
             table_targets: HashMap::new(),
             virtual_multi_selections: HashMap::new(),
             toast_dismiss: HashMap::new(),
+            toast_actions: HashMap::new(),
+            toast_frames: Vec::new(),
             popover_dismiss: HashMap::new(),
             pointer_regions: HashMap::new(),
         }
@@ -1095,6 +1126,8 @@ impl<Msg: Clone> WidgetRuntimeCaches<Msg> {
         self.table_targets.clear();
         self.virtual_multi_selections.clear();
         self.toast_dismiss.clear();
+        self.toast_actions.clear();
+        self.toast_frames.clear();
         self.popover_dismiss.clear();
         self.pointer_regions.clear();
     }
@@ -2171,6 +2204,9 @@ fn sync_virtual_multi_selection_active(
 }
 
 pub struct RutterEngine<A: AppLogic> {
+    toast_wake: Arc<crate::widgets::toast::ToastWake>,
+    tracked_toasts: HashMap<u64, Option<(crate::ToastPromise, crate::ToastPhase)>>,
+    closed_legacy_toasts: HashSet<u64>,
     pub window: Option<Rc<dyn Window>>,
     accessibility_adapter: Option<accesskit_winit::Adapter>,
     accessibility_actions: AccessibilityActionInbox,
@@ -2294,6 +2330,9 @@ impl<A: AppLogic> RutterEngine<A> {
             layout_tree: SyncedLayoutTree::placeholder(root),
             runtime_caches: WidgetRuntimeCaches::default(),
             runtime_cache_scratch: WidgetRuntimeCaches::default(),
+            toast_wake: Arc::default(),
+            tracked_toasts: HashMap::new(),
+            closed_legacy_toasts: HashSet::new(),
             taffy,
             last_root_node: root,
             layout_dirty: true,
@@ -2442,6 +2481,7 @@ impl<A: AppLogic> RutterEngine<A> {
     }
 
     pub(crate) fn set_accessibility_waker(&self, proxy: winit::event_loop::EventLoopProxy) {
+        self.toast_wake.set_proxy(proxy.clone());
         self.accessibility_actions.set_waker(move || {
             proxy.wake_up();
         });
@@ -2501,6 +2541,7 @@ impl<A: AppLogic> RutterEngine<A> {
     }
 
     pub fn try_ensure_widget_states(&mut self) -> Result<(), WidgetIdError> {
+        self.layout_dirty |= self.toast_wake.take();
         let (stateful, input_ids, custom_ids, toast_updates, has_live_clock, next_snapshot) = {
             let widget_tree = A::view(&mut self.app_state);
             let next_snapshot = validate_widget_id_snapshot(&widget_tree)?;
@@ -2549,6 +2590,8 @@ impl<A: AppLogic> RutterEngine<A> {
 
         self.widget_states
             .retain(|id, _| live_widget_ids.contains(id));
+        self.closed_legacy_toasts
+            .retain(|id| live_widget_ids.contains(id));
         self.smooth_scrolls
             .retain(|id, _| live_widget_ids.contains(id));
         self.input_states
@@ -2610,32 +2653,84 @@ impl<A: AppLogic> RutterEngine<A> {
     }
 
     fn apply_widget_runtime_state(&mut self, updates: &[ToastRuntimeUpdate]) {
+        let mut live_rich = HashSet::new();
         for update in updates {
-            match *update {
+            match update {
+                ToastRuntimeUpdate::Rich {
+                    id,
+                    duration_ms,
+                    task,
+                } => {
+                    self.closed_legacy_toasts.remove(id);
+                    live_rich.insert(*id);
+                    if let Some((task, phase)) = task {
+                        task.watch(&self.toast_wake, *phase);
+                    }
+                    let previous = self.tracked_toasts.insert(*id, task.clone());
+                    let (new_toast, new_phase) = match (&previous, task) {
+                        (Some(None), None) => (false, false),
+                        (Some(Some((old, prev))), Some((next, phase))) if old.same_task(next) => {
+                            (false, prev != phase)
+                        }
+                        _ => (true, false),
+                    };
+                    let still_visible = self
+                        .widget_states
+                        .get(id)
+                        .and_then(WidgetState::as_toast)
+                        .is_some_and(|toast| toast.visible);
+                    if new_toast || (new_phase && still_visible) {
+                        self.widget_states
+                            .insert(*id, WidgetState::Toast(ToastState::new(*duration_ms)));
+                        self.layout_dirty = true;
+                    }
+                }
                 ToastRuntimeUpdate::EnsureVisible { id, duration_ms } => {
+                    // Keep manual closure latched until the app hides or removes this toast.
+                    // An ordinary timeout still follows the existing legacy restart policy.
+                    if self.closed_legacy_toasts.contains(id) {
+                        continue;
+                    }
                     let restart = self
                         .widget_states
-                        .get(&id)
+                        .get(id)
                         .and_then(|s| s.as_toast())
                         .map(|t| {
                             !t.visible
                                 || t.dismissed
                                 || t.is_expired()
-                                || t.duration_ms != duration_ms
+                                || t.duration_ms != *duration_ms
                         })
                         .unwrap_or(true);
                     if restart {
                         self.widget_states
-                            .insert(id, WidgetState::Toast(ToastState::new(duration_ms)));
+                            .insert(*id, WidgetState::Toast(ToastState::new(*duration_ms)));
+                        self.layout_dirty = true;
                     }
                 }
                 ToastRuntimeUpdate::Dismiss { id } => {
-                    if let Some(ws) = self.widget_states.get_mut(&id)
+                    self.closed_legacy_toasts.remove(id);
+                    if let Some(ws) = self.widget_states.get_mut(id)
                         && let Some(t) = ws.as_toast_mut()
                     {
+                        self.layout_dirty |= t.visible && !t.is_expired();
                         t.dismiss();
                     }
                 }
+            }
+        }
+        self.tracked_toasts.retain(|id, _| live_rich.contains(id));
+    }
+
+    fn close_toast_from_control(&mut self, id: u64) {
+        if let Some(toast) = self
+            .widget_states
+            .get_mut(&id)
+            .and_then(WidgetState::as_toast_mut)
+        {
+            toast.dismiss();
+            if !self.tracked_toasts.contains_key(&id) {
+                self.closed_legacy_toasts.insert(id);
             }
         }
     }
@@ -2671,6 +2766,8 @@ impl<A: AppLogic> RutterEngine<A> {
                 });
             }
         }
+        self.closed_legacy_toasts.remove(&id);
+        self.layout_dirty = true;
         Ok(())
     }
 
@@ -2976,6 +3073,22 @@ impl<A: AppLogic> RutterEngine<A> {
             &mut self.runtime_cache_scratch.focus_order,
             &mut self.runtime_cache_scratch.drawer_focus_scope,
         );
+        let toasts = crate::render::toast::plan(
+            &widget_tree,
+            &self.widget_states,
+            (
+                size.width as f32 / self.scale_factor,
+                size.height as f32 / self.scale_factor,
+            ),
+            A::locale().direction(),
+            overlay_focus_scope,
+        );
+        for toast in toasts.iter().filter(|toast| !toast.passive) {
+            for control in toast.frame.controls() {
+                self.runtime_cache_scratch.focus_order.push(control);
+            }
+            self.runtime_cache_scratch.toast_frames.push(toast.frame);
+        }
         append_interactive_virtual_focus_order(
             &widget_tree,
             &self.widget_states,
@@ -3918,6 +4031,30 @@ impl<A: AppLogic> RutterEngine<A> {
                     msg.clone(),
                     "toast dismiss callbacks",
                 )?;
+            }
+            Widget::ToastWith { spec, .. } => {
+                let id = widget.resolved_id(path).unwrap();
+                if let Some(message) = &spec.on_dismiss {
+                    insert_runtime_entry(
+                        &mut runtime_caches.toast_dismiss,
+                        id,
+                        message.clone(),
+                        "toast dismiss callbacks",
+                    )?;
+                }
+                if let Some(action) = spec
+                    .content
+                    .action_props
+                    .as_ref()
+                    .filter(|action| !action.disabled)
+                {
+                    insert_runtime_entry(
+                        &mut runtime_caches.toast_actions,
+                        id,
+                        action.on_press.clone(),
+                        "toast actions",
+                    )?;
+                }
             }
             Widget::PointerRegion { config, .. } => {
                 insert_runtime_entry(

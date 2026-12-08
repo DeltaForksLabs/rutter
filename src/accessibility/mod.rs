@@ -153,12 +153,13 @@ pub(crate) fn build_accessibility_update_with_native<Msg>(
     );
     builder.native_menu_layout = native.cloned();
     builder.menubar_controls = menu_visibility.menubar_controls;
-    let children = builder.collect(
+    let mut children = builder.collect(
         widget,
         Some(root_node),
         Point::new(0.0, 0.0),
         &mut Vec::new(),
     );
+    builder.append_toasts(widget, &mut children);
     builder.finish(children)
 }
 
@@ -184,6 +185,55 @@ struct AccessibilityBuilder<'layout, 'input> {
 }
 
 impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
+    fn append_toasts<Msg>(&mut self, widget: &Widget<'_, Msg>, children: &mut Vec<NodeId>) {
+        let toasts = crate::render::toast::plan(
+            widget,
+            self.inputs.widget_states,
+            self.inputs.viewport,
+            self.inputs.direction,
+            crate::engine::has_overlay_focus_scope(widget),
+        );
+        for toast in toasts.into_iter().filter(|toast| !toast.passive) {
+            let frame = toast.frame;
+            let mut status = Node::new(Role::Status);
+            status.set_label(toast.title);
+            if let Some(description) = toast.description {
+                status.set_description(description);
+            }
+            status.set_bounds(access_rect(frame.card));
+            status.set_live(accesskit::Live::Polite);
+            status.set_live_atomic();
+            let id = access_node_id(frame.id);
+            self.nodes.push((id, status));
+            children.push(id);
+            for (action, rect, label, disabled) in [
+                (
+                    true,
+                    frame.action,
+                    toast.action_label,
+                    frame.action_disabled,
+                ),
+                (false, frame.close, Some("Dismiss notification"), false),
+            ] {
+                let (Some(rect), Some(label)) = (rect, label) else {
+                    continue;
+                };
+                let mut button = Node::new(Role::Button);
+                button.set_label(label);
+                button.set_bounds(access_rect(rect));
+                if disabled {
+                    button.set_disabled();
+                } else {
+                    button.add_action(Action::Focus);
+                    button.add_action(Action::Click);
+                }
+                let id = access_node_id(frame.control_id(action));
+                self.nodes.push((id, button));
+                children.push(id);
+            }
+        }
+    }
+
     fn new(
         taffy: &'layout TaffyTree<RutterContext>,
         inputs: AccessibilityInputs<'input>,
@@ -1516,7 +1566,6 @@ fn leaf_role<Msg>(widget: &Widget<Msg>) -> Option<Role> {
         Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
             Role::TabList
         }
-        Widget::Toast { visible: true, .. } => Role::Status,
         Widget::CarouselView { .. }
         | Widget::InteractiveCarouselView { .. }
         | Widget::CarouselViewWith { .. }
@@ -1933,7 +1982,6 @@ fn set_widget_label<Msg>(
         } => set_clock_label(node, label, *time_zone, config.format()),
         Widget::ProgressBar { .. } => node.set_label("Progress"),
         Widget::Spinner { .. } => node.set_label("Loading"),
-        Widget::Toast { message, .. } => node.set_label(*message),
         Widget::CarouselView { config, .. } | Widget::CarouselViewWith { config, .. } => {
             node.set_label(config.accessibility_label.clone())
         }

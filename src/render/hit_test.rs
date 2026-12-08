@@ -2118,7 +2118,9 @@ fn collect_stateful_ids_impl<Msg>(
             out.push((owner, "tab"));
             out.push((viewport_id(owner), "tab_viewport"));
         }
-        Widget::Toast { .. } => out.push((widget.resolved_id(path).unwrap(), "toast")),
+        Widget::Toast { .. } | Widget::ToastWith { .. } => {
+            out.push((widget.resolved_id(path).unwrap(), "toast"))
+        }
         Widget::ContextMenu { child, .. } => {
             out.push((widget.resolved_id(path).unwrap(), "context_menu"));
             path.push(0);
@@ -2704,6 +2706,9 @@ fn find_toast_dismiss_msg_impl<Msg: Clone>(
     match widget {
         Widget::Toast { on_dismiss, .. } if widget.resolved_id(path) == Some(target_id) => {
             on_dismiss.clone()
+        }
+        Widget::ToastWith { spec, .. } if widget.resolved_id(path) == Some(target_id) => {
+            spec.on_dismiss.clone()
         }
         Widget::Column { children, .. } | Widget::Row { children, .. } => {
             for (index, child) in children.iter().enumerate() {

@@ -114,6 +114,10 @@ pub use widgets::menubar::{
     MenubarError, MenubarMenu, MenubarModel, MenubarOptions, MenubarRadioGroup, MenubarRadioItem,
 };
 pub use widgets::tab_bar::{TabBarOptions, TabItem, TabOrientation, TabVariant};
+pub use widgets::toast::{
+    self, ToastActionProps, ToastContent, ToastOptions, ToastPhase, ToastPromise,
+    ToastPromiseContent,
+};
 pub use widgets::{
     badge, breadcrumb, calendar, carousel, color_picker, combo_box, dropdown_menu, dynamic_island,
     menubar, rich_text, search, table, table_of_contents, time,

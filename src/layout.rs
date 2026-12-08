@@ -601,7 +601,7 @@ impl LayoutBlueprint {
             | Widget::VirtualGridContentWithSelection { style, .. } => {
                 Self::leaf(Some(widget.resolved_id(path).unwrap()), style.clone())
             }
-            Widget::Toast { .. } => Self::leaf(
+            Widget::Toast { .. } | Widget::ToastWith { .. } => Self::leaf(
                 Some(widget.resolved_id(path).unwrap()),
                 Style {
                     size: Size::zero(),

@@ -37,6 +37,7 @@ mod table;
 mod table_of_contents;
 pub mod text;
 mod text_cache;
+pub(crate) mod toast;
 pub(crate) mod virtual_items;
 
 #[cfg(test)]
@@ -92,7 +93,6 @@ use std::{cell::RefCell, rc::Rc};
 use std::{
     collections::{BTreeSet, HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
-    time::Instant,
 };
 
 use cosmic_text::{Cursor, Edit, FontSystem, LayoutRun, SwashCache, Wrap};
@@ -138,9 +138,8 @@ use crate::render::hit_test::{dialog_card_rect, modal_card_rect, popover_rect};
 use crate::theme::Theme;
 use crate::widget::{
     ButtonVariant, CounterConfig, CustomWidgetState, DialogAction, DialogPosition, InputState,
-    KeyedVirtualItems, Orientation, ToastKind, ToastPosition, VirtualSelectionWith, Widget,
-    is_interactive_virtual_item_path, pop_interactive_virtual_item_path,
-    push_interactive_virtual_item_path,
+    KeyedVirtualItems, Orientation, VirtualSelectionWith, Widget, is_interactive_virtual_item_path,
+    pop_interactive_virtual_item_path, push_interactive_virtual_item_path,
 };
 use crate::widgets::carousel::geometry::{CarouselItemFrame, carousel_item_frames};
 use crate::widgets::rich_text::OwnedRichTextSpec;
@@ -155,15 +154,6 @@ fn stable_bytes_hash(data: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     data.hash(&mut hasher);
     hasher.finish()
-}
-
-#[derive(Clone, Copy)]
-struct ToastOverlay<'a> {
-    message: &'a str,
-    kind: ToastKind,
-    position: ToastPosition,
-    progress: f32,
-    created_at: Instant,
 }
 
 /// The menu rendered in a separate native surface, if one is available.
@@ -483,7 +473,34 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
         native_menu,
         image_cache,
     );
-    draw_toast_overlays(canvas, widget, widget_states, font_cache, theme, scale);
+    let viewport = overlay_canvas::logical_canvas_size(canvas, scale);
+    let toasts = toast::plan(
+        widget,
+        widget_states,
+        viewport,
+        node_layout_direction(taffy, node),
+        crate::engine::has_overlay_focus_scope(widget),
+    );
+    let draw_toasts = |passive, image_cache: &mut ImageRenderCache| {
+        if toasts.iter().any(|toast| toast.passive == passive) {
+            canvas.save();
+            canvas.reset_matrix();
+            canvas.scale((scale, scale));
+            for toast in toasts.iter().filter(|toast| toast.passive == passive) {
+                toast::draw(
+                    canvas,
+                    toast,
+                    image_cache,
+                    theme,
+                    scale,
+                    mouse_pos,
+                    focused_id,
+                );
+            }
+            canvas.restore();
+        }
+    };
+    draw_toasts(true, image_cache);
     if let Some(context_font) = context_font.as_ref() {
         draw_context_menu_overlays(
             canvas,
@@ -498,76 +515,8 @@ pub(crate) fn draw_widgets_with_cache_and_custom_state<'w, Msg>(
             node_layout_direction(taffy, node),
         );
     }
+    draw_toasts(false, image_cache);
     text_cache.clear_transient_buffer();
-}
-
-fn draw_toast_overlays<'w, Msg>(
-    canvas: &Canvas,
-    widget: &Widget<'w, Msg>,
-    widget_states: &HashMap<u64, WidgetState>,
-    font_cache: &mut HashMap<(String, u32), Font>,
-    theme: &Theme,
-    scale: f32,
-) {
-    let mut toasts = Vec::new();
-    let mut path = Vec::new();
-    collect_visible_toasts(widget, widget_states, &mut path, &mut toasts);
-    if toasts.is_empty() {
-        return;
-    }
-
-    toasts.sort_by_key(|toast| toast.created_at);
-
-    let dims = canvas.image_info().dimensions();
-    let viewport_size = (
-        dims.width as f32 / scale.max(f32::EPSILON),
-        dims.height as f32 / scale.max(f32::EPSILON),
-    );
-
-    let mut top_left = 0;
-    let mut top_right = 0;
-    let mut bottom_right = 0;
-    let mut bottom_left = 0;
-
-    canvas.save();
-    canvas.reset_matrix();
-    canvas.scale((scale, scale));
-    for toast in toasts {
-        let index = match toast.position {
-            ToastPosition::TopLeft => {
-                let index = top_left;
-                top_left += 1;
-                index
-            }
-            ToastPosition::TopRight => {
-                let index = top_right;
-                top_right += 1;
-                index
-            }
-            ToastPosition::BottomRight => {
-                let index = bottom_right;
-                bottom_right += 1;
-                index
-            }
-            ToastPosition::BottomLeft => {
-                let index = bottom_left;
-                bottom_left += 1;
-                index
-            }
-        };
-        draw_toast(ToastRenderInput {
-            canvas,
-            message: toast.message,
-            kind: toast.kind,
-            position: toast.position,
-            progress: toast.progress,
-            size: viewport_size,
-            index,
-            font_cache: &mut *font_cache,
-            theme,
-        });
-    }
-    canvas.restore();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -987,97 +936,6 @@ fn draw_context_menu_overlays<'w, Msg>(
         );
     }
     canvas.restore();
-}
-
-fn collect_visible_toasts<'w, Msg>(
-    widget: &Widget<'w, Msg>,
-    widget_states: &HashMap<u64, WidgetState>,
-    path: &mut Vec<usize>,
-    out: &mut Vec<ToastOverlay<'w>>,
-) {
-    let widget = widget.without_direction_provider();
-    match widget {
-        Widget::Toast {
-            visible,
-            message,
-            kind,
-            position,
-            ..
-        } => {
-            let resolved_id = widget.resolved_id(path).unwrap();
-            let Some(toast) = widget_states
-                .get(&resolved_id)
-                .and_then(|state| state.as_toast())
-            else {
-                return;
-            };
-            if *visible && toast.visible && !toast.is_expired() {
-                out.push(ToastOverlay {
-                    message,
-                    kind: *kind,
-                    position: *position,
-                    progress: toast.progress(),
-                    created_at: toast.created_at,
-                });
-            }
-        }
-        Widget::Column { children, .. } | Widget::Row { children, .. } => {
-            for (index, child) in children.iter().enumerate() {
-                path.push(index);
-                collect_visible_toasts(child, widget_states, path, out);
-                path.pop();
-            }
-        }
-        Widget::Container { child, .. }
-        | Widget::PointerRegion { child, .. }
-        | Widget::PointerRegionWith { child, .. }
-        | Widget::Tooltip { child, .. }
-        | Widget::TooltipWithKbd { child, .. }
-        | Widget::ContextMenu { child, .. }
-        | Widget::ScrollView { child, .. }
-        | Widget::TableOfContents { child, .. } => {
-            path.push(0);
-            collect_visible_toasts(child, widget_states, path, out);
-            path.pop();
-        }
-        Widget::Popover {
-            anchor,
-            content,
-            open,
-            ..
-        } => {
-            path.push(0);
-            collect_visible_toasts(anchor, widget_states, path, out);
-            path.pop();
-            if *open {
-                path.push(1);
-                collect_visible_toasts(content, widget_states, path, out);
-                path.pop();
-            }
-        }
-        Widget::Accordion {
-            expanded: true,
-            child,
-            ..
-        } => {
-            path.push(0);
-            collect_visible_toasts(child, widget_states, path, out);
-            path.pop();
-        }
-        Widget::Modal {
-            visible: true,
-            child,
-            ..
-        }
-        | Widget::Drawer {
-            open: true, child, ..
-        } => {
-            path.push(0);
-            collect_visible_toasts(child, widget_states, path, out);
-            path.pop();
-        }
-        _ => {}
-    }
 }
 
 /// Clears a popup frame to transparent and paints only its menu in parent layout coordinates.
@@ -2420,7 +2278,7 @@ fn draw_widgets_impl<'w, Msg>(
                 scale,
             });
         }
-        Widget::Toast { .. } => {}
+        Widget::Toast { .. } | Widget::ToastWith { .. } => {}
         Widget::Table { model, options, .. } => {
             let state = resolved_id
                 .and_then(|id| widget_states.get(&id))
@@ -4053,88 +3911,6 @@ fn draw_dialog(input: DialogRenderInput<'_>) {
             theme.primary,
             theme.surface,
         );
-    }
-}
-
-struct ToastRenderInput<'a> {
-    canvas: &'a Canvas,
-    message: &'a str,
-    kind: ToastKind,
-    position: crate::widget::ToastPosition,
-    progress: f32,
-    size: (f32, f32),
-    index: usize,
-    font_cache: &'a mut HashMap<(String, u32), Font>,
-    theme: &'a Theme,
-}
-
-fn draw_toast(input: ToastRenderInput<'_>) {
-    let ToastRenderInput {
-        canvas,
-        message,
-        kind,
-        position,
-        progress,
-        size,
-        index,
-        font_cache,
-        theme,
-    } = input;
-    let accent = match kind {
-        ToastKind::Info => theme.primary,
-        ToastKind::Success => theme.success,
-        ToastKind::Warning => SkiaColor::from_rgb(204, 160, 0),
-        ToastKind::Error => theme.error,
-    };
-
-    let pad = 16.0_f32;
-    let h = 48.0_f32;
-    let toast_w = 320.0_f32;
-
-    let x = match position {
-        crate::widget::ToastPosition::TopLeft | crate::widget::ToastPosition::BottomLeft => pad,
-        crate::widget::ToastPosition::TopRight | crate::widget::ToastPosition::BottomRight => {
-            size.0 - toast_w - pad
-        }
-    };
-
-    let y = match position {
-        crate::widget::ToastPosition::TopLeft | crate::widget::ToastPosition::TopRight => {
-            pad + (h + pad) * index as f32
-        }
-        crate::widget::ToastPosition::BottomLeft | crate::widget::ToastPosition::BottomRight => {
-            size.1 - (h + pad) * (index as f32 + 1.0)
-        }
-    };
-
-    let rect = SkiaRect::from_xywh(x, y, toast_w, h);
-
-    let mut bg = Paint::default();
-    bg.set_color(Theme::alpha(SkiaColor::from_rgb(30, 30, 30), 240));
-    bg.set_anti_alias(true);
-    canvas.draw_rrect(RRect::new_rect_xy(rect, 8.0, 8.0), &bg);
-
-    let mut strip = Paint::default();
-    strip.set_color(accent);
-    strip.set_anti_alias(true);
-    canvas.draw_rrect(
-        RRect::new_rect_xy(SkiaRect::from_xywh(x, y, 4.0, h), 2.0, 2.0),
-        &strip,
-    );
-
-    let f = get_cached_font(font_cache, "sans-serif", theme.font_body);
-    let mut tp = Paint::default();
-    tp.set_color(SkiaColor::from_rgb(230, 230, 230));
-    tp.set_anti_alias(true);
-    let ty = y + h / 2.0 + theme.font_body / 3.0;
-    draw_single_line_text(canvas, message, (x + 16.0, ty), &f, &tp);
-
-    if progress > 0.0 && progress < 1.0 {
-        let bar_w = toast_w * progress;
-        let mut pp = Paint::default();
-        pp.set_color(Theme::alpha(accent, 100));
-        pp.set_anti_alias(true);
-        canvas.draw_rect(SkiaRect::from_xywh(x, y + h - 3.0, bar_w, 3.0), &pp);
     }
 }
 

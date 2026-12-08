@@ -8,12 +8,17 @@ use rutter::spacing;
 use taffy::prelude::*;
 
 use rutter::widget::{ToastKind, ToastPosition};
-use rutter::{AppLogic, ButtonVariant, RutterRunner, Theme, Widget};
+use rutter::{
+    AppLogic, ButtonVariant, RutterRunner, Theme, ToastActionProps, ToastContent, ToastOptions,
+    ToastPromise, ToastPromiseContent, Widget, toast,
+};
 
 use super::{
     layout::responsive_width,
     theme_selector::{ExampleTheme, example_theme_selector},
 };
+
+const EVENT_ICON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><rect x="2" y="4" width="14" height="12" rx="2" fill="none" stroke="#428ae0" stroke-width="2"/><path d="M2 8h14M6 2v4m6-4v4" fill="none" stroke="#428ae0" stroke-width="2"/></svg>"##;
 
 #[derive(Default)]
 pub struct ModalToastDemoState {
@@ -24,6 +29,10 @@ pub struct ModalToastDemoState {
     pub toast_success: bool,
     pub toast_warning: bool,
     pub toast_error: bool,
+    event_created: bool,
+    event_undone: bool,
+    task: Option<ToastPromise>,
+    task_start_error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +45,9 @@ pub enum Msg {
     ShowSuccess,
     ShowWarning,
     ShowError,
+    CreateEvent,
+    UndoEvent,
+    SaveAsync(bool),
     DismissToast(u64),
 }
 
@@ -171,12 +183,60 @@ impl AppLogic for ModalToastDemo {
         let toast_error = Widget::Toast {
             id: 93,
             visible: s.toast_error,
-            message: "Erro: falha na conexão.",
+            message: "The event could not be created.",
             kind: ToastKind::Error,
             position: ToastPosition::TopLeft,
             duration_ms: 3000,
             on_dismiss: Some(Msg::DismissToast(93)),
         };
+        let event_toast = Widget::toast_with(
+            s.event_created,
+            ToastContent {
+                title: "Event created",
+                description: Some("Sunday, December 3 at 9:00 AM"),
+                icon: Some(EVENT_ICON),
+                action_props: Some(ToastActionProps::new("Undo", Msg::UndoEvent)),
+            },
+            ToastKind::Success,
+            ToastOptions::default(),
+            Some(Msg::DismissToast(94)),
+        )
+        .with_id(94);
+        let task_toast = if let Some(task) = s.task.as_ref() {
+            Widget::toast_promise(
+                task,
+                ToastPromiseContent {
+                    loading: ToastContent {
+                        description: Some("Preparing your event"),
+                        icon: Some(EVENT_ICON),
+                        ..ToastContent::new("Saving event…")
+                    },
+                    success: ToastContent {
+                        description: Some("The event is now on your calendar"),
+                        icon: Some(EVENT_ICON),
+                        ..ToastContent::new("Event saved")
+                    },
+                    error: ToastContent {
+                        description: Some("The calendar could not save the event"),
+                        ..ToastContent::new("Could not save event")
+                    },
+                },
+                ToastOptions::default(),
+                Some(Msg::DismissToast(95)),
+            )
+        } else {
+            Widget::toast_with(
+                s.task_start_error.is_some(),
+                ToastContent {
+                    description: s.task_start_error.as_deref(),
+                    ..ToastContent::new("Could not start saving")
+                },
+                ToastKind::Error,
+                ToastOptions::default(),
+                Some(Msg::DismissToast(95)),
+            )
+        }
+        .with_id(95);
 
         let mut modal_actions = vec![Widget::heading(
             rutter::HeadingLevel::H2,
@@ -209,6 +269,23 @@ impl AppLogic for ModalToastDemo {
                         children: modal_actions,
                     },
                     super::layout::section(vec![
+                        Widget::heading(rutter::HeadingLevel::H2, "Action and promise toasts", Style::default()),
+                        Widget::Row {
+                            style: row_s.clone(),
+                            children: [
+                                ("Create event", Msg::CreateEvent),
+                                ("Save event", Msg::SaveAsync(true)),
+                                ("Simulate error", Msg::SaveAsync(false)),
+                            ].into_iter().map(|(text, on_press)| Widget::Button {
+                                text, on_press, style: btn_s(156.0), color: None, variant: ButtonVariant::Ghost,
+                            }).collect(),
+                        },
+                        Widget::Text {
+                            content: if s.event_undone { "Event undone" } else { "Try Undo, or watch one toast update when a background task finishes" }.into(),
+                            size: 14.0, color: None, style: Style::default(),
+                        },
+                    ]),
+                    super::layout::section(vec![
                         Widget::heading(
                             rutter::HeadingLevel::H2,
                             "Tipos de Toast (Posições diferentes):",
@@ -227,7 +304,7 @@ impl AppLogic for ModalToastDemo {
                                 Widget::Button {
                                     text: "Sucesso (BR)",
                                     on_press: Msg::ShowSuccess,
-                                    style: btn_s(120.0),
+                                    style: btn_s(136.0),
                                     color: None,
                                     variant: ButtonVariant::Ghost,
                                 },
@@ -239,7 +316,7 @@ impl AppLogic for ModalToastDemo {
                                 Widget::Button {
                                     text: "Aviso (TR)",
                                     on_press: Msg::ShowWarning,
-                                    style: btn_s(100.0),
+                                    style: btn_s(120.0),
                                     color: None,
                                     variant: ButtonVariant::Ghost,
                                 },
@@ -259,6 +336,8 @@ impl AppLogic for ModalToastDemo {
                     toast_success,
                     toast_warning,
                     toast_error,
+                    event_toast,
+                    task_toast,
                 ],
             },
         )
@@ -277,11 +356,40 @@ impl AppLogic for ModalToastDemo {
             Msg::ShowSuccess => s.toast_success = true,
             Msg::ShowWarning => s.toast_warning = true,
             Msg::ShowError => s.toast_error = true,
+            Msg::CreateEvent => {
+                s.event_created = true;
+                s.event_undone = false;
+            }
+            Msg::UndoEvent => {
+                s.event_created = false;
+                s.event_undone = true;
+            }
+            Msg::SaveAsync(success) => {
+                // Simulate work on the native worker, never on the event loop.
+                match toast::promise(async move {
+                    std::thread::sleep(std::time::Duration::from_millis(1400));
+                    success.then_some(()).ok_or(())
+                }) {
+                    Ok(task) => {
+                        s.task = Some(task);
+                        s.task_start_error = None;
+                    }
+                    Err(error) => {
+                        s.task = None;
+                        s.task_start_error = Some(error.to_string());
+                    }
+                }
+            }
             Msg::DismissToast(id) => match id {
                 90 => s.toast_info = false,
                 91 => s.toast_success = false,
                 92 => s.toast_warning = false,
                 93 => s.toast_error = false,
+                94 => s.event_created = false,
+                95 => {
+                    s.task = None;
+                    s.task_start_error = None;
+                }
                 _ => {}
             },
         }

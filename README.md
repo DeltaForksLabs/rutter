@@ -132,7 +132,14 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.56.0.** [Tabs](#tabs) now support wheel scrolling,
+**Current version: 0.57.0.** [Toast notifications](#toast-notifications) now
+support custom SVG icons, actions, and in-place task updates with `toast::promise`.
+The original toast constructor and fields are unchanged and now render a compact
+card with a built-in status icon and a close button. Exhaustive matches on
+`Widget` must handle `Widget::ToastWith`. No new dependencies or data migration
+are required. Try `cargo run -- modal_toast`.
+
+**Version 0.56.0** added [tabs](#tabs) with wheel scrolling,
 vertical orientation, a `Pill` style, per-item disabled states, decorative SVG
 icons, and RTL navigation. Existing tab constructors are unchanged; exhaustive
 matches on `Widget` must handle `Widget::TabBarConfigured`. No new dependencies
@@ -1600,6 +1607,56 @@ let tabs: Widget<'_, usize> = Widget::tab_bar_configured(
 Run `cargo run -- tabs` or `cargo run -- tabs_rtl` to try both directions.
 Existing tab constructors are unchanged. Exhaustive matches on `Widget`
 must account for the new `Widget::TabBarConfigured` variant.
+
+### Toast notifications
+
+`Widget::toast_with` adds an optional description, decorative SVG icon, and
+button to a notification. Pass the button's label, message, and disabled state
+through `ToastContent::action_props` (`ToastActionProps`):
+
+```rust
+use rutter::{ToastActionProps, ToastContent, ToastOptions, Widget};
+use rutter::widget::ToastKind;
+
+let event_created = Widget::toast_with(
+    true,
+    ToastContent {
+        title: "Event created",
+        description: Some("Sunday, December 3 at 9:00 AM"),
+        icon: None, // Optional: Some(include_bytes!("calendar.svg"))
+        action_props: Some(ToastActionProps::new("Undo", "undo-event")),
+    },
+    ToastKind::Success,
+    ToastOptions::default(),
+    None,
+);
+```
+
+For asynchronous operations, start `toast::promise(future)?` in the app's update
+handler, store the returned `ToastPromise`, then render
+`Widget::toast_promise(&task, messages, options, on_dismiss)` at a stable ID.
+`ToastPromiseContent` provides distinct loading, success, and error content.
+Loading is persistent; the timeout starts after an `Ok` or `Err`. Closing the
+toast does not cancel the task, and completion does not reopen a closed toast.
+`toast::promise` runs a runtime-independent future on a native worker thread.
+For a future that requires an existing executor, use `toast::track(future)` and
+drive the returned future there; it preserves the original result.
+
+The action sends its own message and closes the toast. The separate
+`on_dismiss` message is for the close button and timeout. The controls mirror
+in RTL while `ToastOptions::position` still names a physical corner. Toasts
+with controls are hidden while a modal or another focus-trapping overlay is
+open; their tasks and timers keep running. Compact text may ellipsize visually
+but remains available in full to assistive technology. Try
+`cargo run -- modal_toast` for Undo and both promise outcomes.
+
+`Widget::toast` and the original `Widget::Toast` fields are unchanged. Both now
+render a compact card with a built-in status icon selected by `ToastKind` and a
+close button. Manual closure sends `on_dismiss` if provided and keeps the toast
+closed until the app sets `visible` to `false` or removes the widget. While a
+focus-trapping overlay is open, the compact card remains visible without its
+close button. Use `Widget::toast_with` for a custom SVG. Exhaustive matches on
+`Widget` need to handle the separate `Widget::ToastWith` variant.
 
 ### Keyboard Keycaps (Kbd)
 

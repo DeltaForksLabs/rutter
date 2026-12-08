@@ -115,6 +115,15 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn accessibility_focus_id_is_live(&self, target: u64) -> bool {
+        if self
+            .engine
+            .runtime_caches
+            .toast_frames
+            .iter()
+            .any(|frame| target == frame.control_id(true) || target == frame.control_id(false))
+        {
+            return self.toast_control_frame(target).is_some();
+        }
         if self.engine.runtime_caches.drawer_focus_scope == Some(target) {
             return true;
         }
@@ -146,6 +155,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     fn click_accessibility_target(&mut self, target: u64) -> bool {
+        if self.activate_toast_control(target) {
+            return true;
+        }
         if self.click_menubar_scroll_accessibility(target) {
             return true;
         }

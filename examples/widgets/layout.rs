@@ -40,6 +40,7 @@ pub(super) fn page_with_document_gutter<'a, Message>(
                 | Widget::Dialog { .. }
                 | Widget::Drawer { .. }
                 | Widget::Toast { .. }
+                | Widget::ToastWith { .. }
         ) {
             overlays.push(child);
         } else {

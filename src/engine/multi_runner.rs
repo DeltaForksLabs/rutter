@@ -462,6 +462,7 @@ impl<A: MultiWindowAppLogic + 'static> ApplicationHandler for MultiWindowRunner<
             let Some(runner) = self.surface_runners.get_mut(&surface) else {
                 continue;
             };
+            runner.refresh_async_toasts();
             runner.process_accessibility_actions();
             if let Some(error) = runner.take_fatal_error() {
                 self.terminate_for_error(event_loop, surface_error(surface, error));

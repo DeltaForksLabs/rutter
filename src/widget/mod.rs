@@ -31,6 +31,9 @@ use crate::widgets::table_of_contents::{
     HeadingLevel, TableOfContentsAccordion, TableOfContentsOptions,
 };
 use crate::widgets::time::{ClockConfig, TimeZone};
+use crate::widgets::toast::{
+    ToastContent, ToastOptions, ToastPhase, ToastPromise, ToastPromiseContent, ToastSpec,
+};
 pub use change_callback::ChangeCallback;
 pub use counter::{
     CapturedCounterParameters, CounterConfig, CounterConfigError, CounterInput, CounterParameters,
@@ -588,6 +591,8 @@ pub(crate) enum WidgetIdTag {
     AvatarCounter = 62,
     Drawer = 63,
     TabViewport = 64,
+    ToastAction = 65,
+    ToastClose = 66,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1156,6 +1161,8 @@ pub enum Widget<'a, Msg> {
         style: Style,
         child: Box<Widget<'a, Msg>>,
     },
+    /// A compact notification with a built-in icon selected by `kind`.
+    /// See [`Widget::toast`] for dismissal behavior.
     Toast {
         id: u64,
         visible: bool,
@@ -1164,6 +1171,11 @@ pub enum Widget<'a, Msg> {
         position: ToastPosition,
         duration_ms: u32,
         on_dismiss: Option<Msg>,
+    },
+    /// A rich notification built with [`Widget::toast_with`] or [`Widget::toast_promise`].
+    ToastWith {
+        id: u64,
+        spec: Box<ToastSpec<'a, Msg>>,
     },
     ContextMenu {
         id: u64,
@@ -2631,6 +2643,10 @@ impl<'a, Msg> Widget<'a, Msg> {
         self
     }
 
+    /// Shows a compact notification with a built-in status icon and a close button.
+    /// The close button and timeout both use `on_dismiss` when provided. After
+    /// manual dismissal, set `visible` to `false` before showing this toast again.
+    /// Use [`Widget::toast_with`] to supply a custom SVG icon.
     pub fn toast(
         visible: bool,
         message: &'a str,
@@ -2647,6 +2663,58 @@ impl<'a, Msg> Widget<'a, Msg> {
             position,
             duration_ms,
             on_dismiss,
+        }
+    }
+
+    /// Shows a configurable toast with a title, optional description, SVG and
+    /// action. Changing `visible` from false to true shows a new notification.
+    /// An enabled action emits its message and closes the toast; `on_dismiss`
+    /// is reserved for the close button and timeouts.
+    pub fn toast_with(
+        visible: bool,
+        content: ToastContent<'a, Msg>,
+        kind: ToastKind,
+        options: ToastOptions,
+        on_dismiss: Option<Msg>,
+    ) -> Self {
+        Self::ToastWith {
+            id: AUTO_ID,
+            spec: Box::new(ToastSpec {
+                visible,
+                content,
+                kind,
+                options,
+                on_dismiss,
+                task: None,
+            }),
+        }
+    }
+
+    /// Shows one toast for the lifetime of a task. Keep the same widget ID
+    /// across phases. The timeout starts at completion, and dismissing the
+    /// toast does not cancel the task or reopen it when it completes.
+    pub fn toast_promise(
+        task: &ToastPromise,
+        messages: ToastPromiseContent<'a, Msg>,
+        options: ToastOptions,
+        on_dismiss: Option<Msg>,
+    ) -> Self {
+        let phase = task.phase();
+        let (content, kind) = match phase {
+            ToastPhase::Loading => (messages.loading, ToastKind::Info),
+            ToastPhase::Success => (messages.success, ToastKind::Success),
+            ToastPhase::Error => (messages.error, ToastKind::Error),
+        };
+        Self::ToastWith {
+            id: AUTO_ID,
+            spec: Box::new(ToastSpec {
+                visible: true,
+                content,
+                kind,
+                options,
+                on_dismiss,
+                task: Some((task.clone(), phase)),
+            }),
         }
     }
 
@@ -3397,6 +3465,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             | Self::Drawer { id: slot, .. }
             | Self::Dialog { id: slot, .. }
             | Self::Toast { id: slot, .. }
+            | Self::ToastWith { id: slot, .. }
             | Self::ContextMenu { id: slot, .. }
             | Self::DropdownMenu { id: slot, .. }
             | Self::Breadcrumb { id: slot, .. }
@@ -3525,7 +3594,9 @@ impl<'a, Msg> Widget<'a, Msg> {
             Self::Modal { id, .. } => (Some(*id), WidgetIdTag::Modal, "Modal"),
             Self::Drawer { id, .. } => (Some(*id), WidgetIdTag::Drawer, "Drawer"),
             Self::Dialog { id, .. } => (Some(*id), WidgetIdTag::Dialog, "Dialog"),
-            Self::Toast { id, .. } => (Some(*id), WidgetIdTag::Toast, "Toast"),
+            Self::Toast { id, .. } | Self::ToastWith { id, .. } => {
+                (Some(*id), WidgetIdTag::Toast, "Toast")
+            }
             Self::ContextMenu { id, .. } => (Some(*id), WidgetIdTag::ContextMenu, "ContextMenu"),
             Self::DropdownMenu { id, .. } => (Some(*id), WidgetIdTag::DropdownMenu, "DropdownMenu"),
             Self::Breadcrumb { id, .. } => (Some(*id), WidgetIdTag::Breadcrumb, "Breadcrumb"),

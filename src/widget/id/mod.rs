@@ -300,6 +300,21 @@ impl WidgetIdVisitor {
     ) -> WidgetIdResult {
         let Some(origin) = origin else { return Ok(()) };
         match widget {
+            Widget::Toast { .. } | Widget::ToastWith { .. } => {
+                let owner = widget.resolved_id(&self.path).unwrap();
+                for (control, name) in [
+                    (WidgetIdTag::ToastAction, "ToastAction"),
+                    (WidgetIdTag::ToastClose, "ToastClose"),
+                ] {
+                    if control == WidgetIdTag::ToastAction && matches!(widget, Widget::Toast { .. })
+                    {
+                        continue;
+                    }
+                    let id = super::resolve_subwidget_path_id(owner, control, &[]);
+                    self.insert_subwidget(id, control, name, &[], origin)?;
+                }
+                Ok(())
+            }
             Widget::TabBar { .. } | Widget::TabBarWith { .. } | Widget::TabBarConfigured { .. } => {
                 self.register_tabs(widget, widget.tab_bar_view().unwrap().items.len(), origin)
             }

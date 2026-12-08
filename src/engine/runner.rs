@@ -13,7 +13,7 @@ use std::{
 };
 
 use cosmic_text::{Action, Edit, FontSystem, Motion};
-use skia_safe::{Point, Rect as SkiaRect};
+use skia_safe::{Contains, Point, Rect as SkiaRect};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalPosition,
@@ -750,6 +750,7 @@ impl<A: AppLogic> Drop for RutterRunner<A> {
 
 impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
     fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.refresh_async_toasts();
         self.process_accessibility_actions();
         if self.fatal_error.is_some() {
             event_loop.exit();
@@ -1061,6 +1062,10 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                     self.cursor_pos.y / self.engine.scale_factor,
                 );
                 self.engine.last_mouse_pos = cursor;
+                if self.handle_toast_pointer(cursor, button) {
+                    self.mouse_down = false;
+                    return;
+                }
                 let viewport_size = (
                     size.width as f32 / self.engine.scale_factor,
                     size.height as f32 / self.engine.scale_factor,
@@ -2018,6 +2023,71 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         self.redraw();
     }
 
+    pub(crate) fn refresh_async_toasts(&mut self) {
+        if self.engine.toast_wake.take() {
+            self.invalidate_and_redraw();
+        }
+    }
+
+    fn handle_toast_pointer(&mut self, cursor: Point, button: MouseButton) -> bool {
+        let Some(frame) = self
+            .engine
+            .runtime_caches
+            .toast_frames
+            .iter()
+            .rev()
+            .find(|frame| frame.card.contains(cursor) && self.toast_owner_is_live(frame.id))
+            .copied()
+        else {
+            return false;
+        };
+        if button == MouseButton::Left
+            && let Some(id) = frame.target_at(cursor)
+        {
+            self.activate_toast_control(id);
+        }
+        // Even a disabled button or blank card area must not click through.
+        true
+    }
+
+    fn toast_owner_is_live(&self, owner: u64) -> bool {
+        self.engine
+            .widget_states
+            .get(&owner)
+            .and_then(WidgetState::as_toast)
+            .is_some_and(|state| state.visible && !state.is_expired())
+    }
+
+    fn toast_control_frame(&self, id: u64) -> Option<crate::render::toast::ToastFrame> {
+        self.engine
+            .runtime_caches
+            .toast_frames
+            .iter()
+            .copied()
+            .find(|frame| {
+                frame.controls().any(|control| control == id) && self.toast_owner_is_live(frame.id)
+            })
+    }
+
+    fn activate_toast_control(&mut self, id: u64) -> bool {
+        let Some(frame) = self.toast_control_frame(id) else {
+            return false;
+        };
+        let callbacks = &self.engine.runtime_caches;
+        let message = if id == frame.control_id(true) {
+            callbacks.toast_actions.get(&frame.id)
+        } else {
+            callbacks.toast_dismiss.get(&frame.id)
+        }
+        .cloned();
+        self.engine.close_toast_from_control(frame.id);
+        if let Some(message) = message {
+            self.deliver_message(message);
+        }
+        self.invalidate_and_redraw();
+        true
+    }
+
     pub(crate) fn take_fatal_error(&mut self) -> Option<RutterRunError> {
         self.fatal_error.take()
     }
@@ -2825,6 +2895,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         let Some(fid) = self.engine.focused_widget_id else {
             return false;
         };
+        if is_activation_key(key) && self.activate_toast_control(fid) {
+            return true;
+        }
         if self.engine.runtime_caches.inputs.contains_key(&fid) {
             return false;
         }

@@ -1,5 +1,43 @@
 # Development Log
 
+## [2026-12-07T23:29:17-03:00] - Prepare the Toast Commit - 0.57.0
+
+**Context:** Bump the package version and commit the actionable, asynchronous, and compact legacy toast work from item 67.2.
+
+**Challenge:** Synchronize the release metadata without changing dependencies or rerunning the already completed test suites for this commit.
+
+**Decision:** Use the next `0.x` minor version, following the project's pre-1.0 convention for public enum additions. Existing `Widget::toast` calls and direct `Widget::Toast` construction still compile; exhaustive `Widget` matches need a `ToastWith` arm. Keep the unrelated local `.gitignore` edit out of the commit.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, `decisions/DEVLOG.md`, and the toast implementation, demo, and regressions recorded below.
+
+**Validation:** Locked/offline Cargo metadata for `x86_64-unknown-linux-gnu` resolved Rutter 0.57.0; the lockfile changed only the root package version. Unfiltered offline metadata could not fetch the uncached iOS dependency. Package formatting, locked/offline all-targets/all-features Clippy with `-D warnings`, and Git whitespace checks passed. Tests and doctests were not rerun at the user's request for this commit only. The previous validation was 1,723 tests and 335 doctests passed, with 44 tests ignored.
+
+## [2026-12-07T12:41:21-03:00] - Modernize Compact Toasts Without Changing Their API - Unreleased
+
+**Context:** Bring the existing four toast kinds in `modal_toast` in line with the compact notification reference without requiring applications to migrate to `ToastWith`.
+
+**Challenge:** Add a status icon and a real close control while preserving the legacy constructor, variant fields, owner IDs, positioning options, and timeout behavior.
+
+**Alternatives:** Adding an `icon` field to `Widget::Toast` would break direct enum construction. Migrating only the demo to `toast_with` would leave other legacy callers unchanged visually.
+
+**Decision:** Derive distinct vector glyphs from `ToastKind` and share responsive geometry, painting, hit testing, and accessibility with richer notifications. The compact card has a themed surface and omits the former visual countdown strip; timers are unchanged. Closing emits the existing callback once, if provided, and latches until the view hides or removes the toast. During a focus trap the card remains visible but passive. Narrow text may ellipsize, with the full message published to AccessKit outside the focus trap. Custom SVGs still use `toast_with`.
+
+**Files Changed:** `src/render/toast.rs`, `src/render/mod.rs`, `src/engine/`, `src/accessibility/mod.rs`, `src/widget/`, `examples/widgets/modal_toast_demo.rs`, and `README.md`.
+
+**Validation:** Stable, locked/offline Cargo checks passed sequentially: 37 targeted tests, all-targets/all-features tests (1,723 passed, 44 ignored), 335 doctests, Clippy with `-D warnings`, demo build, package formatting, and `git diff --check`. Raster and geometry tests covered both themes, LTR/RTL, and 1×/1.5×/2× scales. On Xephyr/X11, verified all four cards and mouse dismissal at 800×600 in dark mode, and the light error card at 800×600 and 320×450. No Wayland, physical touch, or live screen-reader validation. No dependency, version, lockfile, generated-file, or Git index changes.
+
+## [2026-12-07T11:12:04-03:00] - Add Actionable and Promise Toasts (67.2) - Unreleased
+
+**Context:** Add notifications with titles, descriptions, SVG icons, actions, and asynchronous loading, success, and error states.
+
+**Challenge:** Keep a single toast ID across task phases, wake the event loop when work settles, and keep painting, hit testing, keyboard focus, and accessibility in agreement without changing the legacy toast API.
+
+**Decision:** `toast::promise` runs a runtime-independent future on a native worker, while `toast::track` preserves the result of a future driven by the caller's executor. The engine observes completion and starts the timeout only in the terminal phase. Closing does not cancel the task or let completion reopen the toast. Actions send their own message and close the toast without `on_dismiss`. A shared overlay planner supplies responsive geometry and mirrors controls in RTL while retaining physical corners. Rich toasts stay out of focus traps; AccessKit publishes a polite status and actionable buttons. The original `Widget::Toast` remains supported; exhaustive `Widget` matches need a `ToastWith` arm.
+
+**Files Changed:** `src/widgets/toast.rs`, `src/widget/`, `src/engine/`, `src/render/toast.rs`, `src/render/mod.rs`, `src/accessibility/mod.rs`, `examples/widgets/modal_toast_demo.rs`, and `README.md`.
+
+**Validation:** Sequential stable, locked/offline Cargo commands passed: 35 targeted tests, full all-targets/all-features tests (1,721 passed, 44 ignored), 335 doctests, all-targets/all-features Clippy with `-D warnings`, package formatting, and the demo build. `git diff --check` passed. Geometry and raster checks covered both directions, both themes, and 1×/1.5×/2× scales. Xephyr/X11 with software OpenGL at 800×600 verified Undo, success and error updates without further input, and dismissal during loading; a 320×450 capture verified that controls reflow below the content. Wayland, physical touch, and a live screen reader were not tested. No version, dependency, lockfile, generated-file, or Git index changes.
+
 ## [2026-12-07T03:35:16-03:00] - Prepare the Configurable Tabs Commit - 0.56.0
 
 **Context:** Commit the tab bar improvements from item 67.1 as Rutter 0.56.0.
