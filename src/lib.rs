@@ -109,6 +109,10 @@ pub use widgets::color_picker::{
     ColorError, ColorFormat, ColorPickerCallbacks, ColorPickerCallbacksWith, ColorPickerEvent,
     ColorPickerIds, ColorPickerState, PickerColor,
 };
+pub use widgets::file_tree::{
+    self, FileTreeAvailability, FileTreeError, FileTreeEvent, FileTreeItem, FileTreeKey,
+    FileTreeKind, FileTreeModel, FileTreeOptions,
+};
 pub use widgets::kbd::Kbd;
 pub use widgets::menubar::{
     MenubarError, MenubarMenu, MenubarModel, MenubarOptions, MenubarRadioGroup, MenubarRadioItem,

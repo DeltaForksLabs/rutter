@@ -31,6 +31,7 @@ use crate::widgets::time::{ClockFormat, TimeZone, current_clock_text};
 mod action_queue;
 mod breadcrumb;
 mod dropdown_menu;
+mod file_tree;
 mod menubar;
 mod search;
 mod tab_bar;
@@ -346,6 +347,7 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
                 for (_, node) in &mut self.nodes[start..] {
                     node.set_disabled();
                     node.clear_actions();
+                    node.clear_custom_actions();
                     node.clear_active_descendant();
                 }
                 children
@@ -394,6 +396,13 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
             Widget::Table { model, options, .. } => {
                 table::collect(self, widget, model, options, frame, path)
             }
+            Widget::FileTree { model, options, .. } => file_tree::collect(
+                self,
+                widget.resolved_id(path).unwrap(),
+                model,
+                *options,
+                frame,
+            ),
             Widget::Menubar { model, options, .. } => {
                 menubar::collect(self, widget, model, options, node, frame, path)
             }

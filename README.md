@@ -132,7 +132,13 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.57.0.** [Toast notifications](#toast-notifications) now
+**Current version: 0.58.0.** The [file tree](#file-tree) adds an app-controlled
+hierarchy with stable keys, single selection, keyboard navigation, RTL, and
+disabled items or branches. Try `cargo run -- file_tree`. Exhaustive matches
+on `Widget` must handle `Widget::FileTree`. No new dependencies or data
+migration are required.
+
+**Version 0.57.0** extended [toast notifications](#toast-notifications) to
 support custom SVG icons, actions, and in-place task updates with `toast::promise`.
 The original toast constructor and fields are unchanged and now render a compact
 card with a built-in status icon and a close button. Exhaustive matches on
@@ -1607,6 +1613,35 @@ let tabs: Widget<'_, usize> = Widget::tab_bar_configured(
 Run `cargo run -- tabs` or `cargo run -- tabs_rtl` to try both directions.
 Existing tab constructors are unchanged. Exhaustive matches on `Widget`
 must account for the new `Widget::TabBarConfigured` variant.
+
+### File tree
+
+`Widget::file_tree` renders an app-owned hierarchy; it never reads the
+filesystem. Give it a bounded height, stable nonzero `FileTreeKey`s, and a
+`FileTreeModel::try_new(items)` snapshot. Each child names its parent by key;
+input order sets the order among siblings. Cache the snapshot and clone it into
+`view`; rebuild it when hierarchy, order, expansion or availability changes.
+Pass the app's selection with `FileTreeOptions::with_selected`.
+
+The callback emits `Select`, `SetExpanded`, or `Open`. The app decides which
+requests to honor and passes back the resulting state. Tab enters or leaves
+the tree as one stop. Up/Down and Home/End move row focus without changing
+selection; Space selects. Right expands or enters a folder, and Left collapses
+or moves to its parent (mirrored in RTL). Enter or double-click opens a file
+or toggles a folder. Scroll with the wheel or drag the vertical scrollbar.
+Long names can be truncated visually; AccessKit keeps their full names.
+
+`DisabledItem` blocks only that row, including its disclosure, while already
+visible enabled children remain reachable. `DisabledSubtree` also blocks
+descendants. Call `.enabled(false)` to disable the whole widget. None of these
+rewrites the app's selection or expansion.
+
+Try the in-memory demo with `cargo run -- file_tree` or
+`cargo run -- file_tree_rtl`. This first stage supports single selection and
+navigation; editing, multi-selection and transfers are planned separately.
+Exhaustive matches on `Widget` must handle `Widget::FileTree`. Consumers that
+match on the low-level `WidgetState` or `HitResult` enums must also handle their
+new file-tree variants.
 
 ### Toast notifications
 

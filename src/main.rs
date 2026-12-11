@@ -27,6 +27,8 @@
 //   cargo run -- form           # complete demo (default)
 //   cargo run -- image_viewer
 //   cargo run -- modal_toast
+//   cargo run -- file_tree
+//   cargo run -- file_tree_rtl
 //   cargo run -- multi_window
 //   cargo run -- popover
 //   cargo run -- progress
@@ -83,6 +85,8 @@ fn main() {
         "form" => widget_examples::form_demo::run(),
         "image_viewer" => widget_examples::image_viewer_demo::run(),
         "modal_toast" => widget_examples::modal_toast_demo::run(),
+        "file_tree" => widget_examples::file_tree_demo::run(),
+        "file_tree_rtl" => widget_examples::file_tree_demo::run_rtl(),
         "multi_window" => widget_examples::multi_window_demo::run(),
         "popover" => widget_examples::popover_demo::run(),
         "progress" => widget_examples::progress_demo::run(),

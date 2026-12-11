@@ -22,6 +22,7 @@ pub mod counter_demo;
 pub mod drag_drop_demo;
 pub mod dropdown_menu_demo;
 pub mod dynamic_island_demo;
+pub mod file_tree_demo;
 pub mod form_demo;
 pub mod kbd_demo;
 pub mod menubar_demo;
@@ -128,6 +129,7 @@ mod tests {
             "widgets/drag_drop_demo.rs",
             "widgets/dropdown_menu_demo.rs",
             "widgets/dynamic_island_demo.rs",
+            "widgets/file_tree_demo.rs",
             "widgets/form_demo.rs",
             "widgets/image_viewer_demo.rs",
             "widgets/modal_toast_demo.rs",
@@ -149,7 +151,7 @@ mod tests {
             "widgets/vlist_demo.rs",
             "apps/native_popup_clock/main.rs",
         );
-        assert_eq!(sources.len(), 39);
+        assert_eq!(sources.len(), 40);
         for (name, source) in sources {
             assert!(
                 source.contains("rutter::spacing"),

@@ -500,6 +500,7 @@ pub enum WidgetState {
     VList(VirtualListState),
     VGrid(VirtualGridState),
     Table(TableState),
+    FileTree(crate::file_tree::FileTreeState),
 }
 
 impl WidgetState {
@@ -718,6 +719,20 @@ impl WidgetState {
             None
         }
     }
+    pub(crate) fn as_file_tree(&self) -> Option<&crate::file_tree::FileTreeState> {
+        match self {
+            Self::FileTree(state) => Some(state),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_file_tree_mut(&mut self) -> Option<&mut crate::file_tree::FileTreeState> {
+        match self {
+            Self::FileTree(state) => Some(state),
+            _ => None,
+        }
+    }
+
     pub(crate) fn as_table(&self) -> Option<&TableState> {
         if let Self::Table(state) = self {
             Some(state)

@@ -659,6 +659,23 @@ impl GeometryPass<'_> {
         if Some(id) != self.focus {
             return None;
         }
+        if matches!(widget, Widget::FileTree { .. })
+            && let Some(state) = self.states.get(&id).and_then(WidgetState::as_file_tree)
+            && let Some(index) = state.active_index
+        {
+            let top = frame.top + index as f32 * crate::file_tree::geometry::ROW_HEIGHT
+                - state.scroll.offset_y;
+            let row = Rect::from_xywh(
+                frame.left,
+                top,
+                frame.width(),
+                crate::file_tree::geometry::ROW_HEIGHT,
+            );
+            let visible_part = intersection(frame, row);
+            if !visible_part.is_empty() {
+                return Some(visible_part);
+            }
+        }
         if matches!(
             widget,
             Widget::TextInput { .. }

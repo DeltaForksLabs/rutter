@@ -17,6 +17,7 @@ pub(crate) mod drag_badge;
 mod drawer;
 pub(crate) mod dropdown_menu_overlay;
 mod field;
+mod file_tree;
 pub mod hit_test;
 pub mod image;
 mod image_cache;
@@ -2279,6 +2280,25 @@ fn draw_widgets_impl<'w, Msg>(
             });
         }
         Widget::Toast { .. } | Widget::ToastWith { .. } => {}
+        Widget::FileTree { model, options, .. } => {
+            let state = resolved_id
+                .and_then(|id| widget_states.get(&id))
+                .and_then(WidgetState::as_file_tree);
+            file_tree::FileTreePaint {
+                canvas,
+                model,
+                options: *options,
+                state,
+                size,
+                mouse: local_mouse,
+                focused: is_focused,
+                interactive: shows_interaction_effects,
+                direction: node_layout_direction(taffy, node),
+                theme,
+                cache: image_cache,
+            }
+            .draw();
+        }
         Widget::Table { model, options, .. } => {
             let state = resolved_id
                 .and_then(|id| widget_states.get(&id))

@@ -411,6 +411,7 @@ fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<Table
         Widget::ScrollView { .. }
         | Widget::TableOfContents { .. }
         | Widget::Table { .. }
+        | Widget::FileTree { .. }
         | Widget::Accordion { .. }
         | Widget::Modal { .. }
         | Widget::Drawer { .. }

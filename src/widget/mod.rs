@@ -23,6 +23,7 @@ use self::id::{AUTOMATIC_ID_NAMESPACE_BIT, WidgetId, WidgetIdError};
 use crate::PointerRegionConfig;
 use crate::widgets::carousel::CarouselConfig;
 use crate::widgets::dropdown_menu::{DropdownMenuEntry, entry_at_path, flatten_entry_paths};
+use crate::widgets::file_tree::{FileTreeEvent, FileTreeKey, FileTreeModel, FileTreeOptions};
 use crate::widgets::rich_text::RichText;
 use crate::widgets::search::{SearchSuggestions, SearchSuggestionsWith};
 use crate::widgets::tab_bar::{TabBarOptions, TabBarView, TabItem, TabItems};
@@ -593,6 +594,8 @@ pub(crate) enum WidgetIdTag {
     TabViewport = 64,
     ToastAction = 65,
     ToastClose = 66,
+    FileTree = 67,
+    FileTreeRow = 68,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -689,6 +692,10 @@ pub(crate) fn resolve_table_header_id(table_id: u64, column: TableColumnKey) -> 
 
 pub(crate) fn resolve_table_row_id(table_id: u64, row: TableRowKey) -> u64 {
     resolve_keyed_subwidget_id(table_id, WidgetIdTag::TableRow, &[row.get()])
+}
+
+pub(crate) fn resolve_file_tree_row_id(owner: u64, key: FileTreeKey) -> u64 {
+    resolve_keyed_subwidget_id(owner, WidgetIdTag::FileTreeRow, &[key.get()])
 }
 
 pub(crate) fn resolve_table_cell_id(
@@ -1079,6 +1086,14 @@ pub enum Widget<'a, Msg> {
         child: Box<Widget<'a, Msg>>,
         style: Style,
         options: TableOfContentsOptions<Msg>,
+    },
+    /// A controlled file explorer with a bounded, scrollable viewport.
+    FileTree {
+        id: u64,
+        model: FileTreeModel,
+        options: FileTreeOptions<'a>,
+        on_event: ChangeCallback<FileTreeEvent, Msg>,
+        style: Style,
     },
     /// A keyed, text-based table with sticky headers and controlled interactions.
     Table {
@@ -2401,6 +2416,39 @@ impl<'a, Msg> Widget<'a, Msg> {
         Self::table_with_options(model, TableOptions::default(), style)
     }
 
+    /// Builds an explorer from a validated snapshot without accessing the filesystem.
+    /// Give `style` a bounded height. Apply accepted events in the app's update
+    /// handler and pass the updated model or selection on the next view.
+    ///
+    /// ```
+    /// use rutter::{ChangeCallback, FileTreeEvent, FileTreeItem, FileTreeKey, FileTreeKind,
+    ///     FileTreeModel, FileTreeOptions, Widget};
+    /// use taffy::prelude::{Size, Style};
+    ///
+    /// let key = FileTreeKey::new(1).unwrap();
+    /// let model = FileTreeModel::try_new(vec![FileTreeItem::new(key, "README.md", FileTreeKind::File)]).unwrap();
+    /// let tree: Widget<'_, FileTreeEvent> = Widget::file_tree(
+    ///     model,
+    ///     FileTreeOptions::new("Project files"),
+    ///     ChangeCallback::new(|event| event),
+    ///     Style { size: Size::from_lengths(280.0, 240.0), ..Style::default() },
+    /// ).with_id(70);
+    /// ```
+    pub fn file_tree(
+        model: FileTreeModel,
+        options: FileTreeOptions<'a>,
+        on_event: ChangeCallback<FileTreeEvent, Msg>,
+        style: Style,
+    ) -> Self {
+        Self::FileTree {
+            id: AUTO_ID,
+            model,
+            options,
+            on_event,
+            style,
+        }
+    }
+
     /// Creates a semantic table with controlled sorting and row selection.
     ///
     /// ```rust
@@ -3457,6 +3505,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             | Self::ScrollView { id: slot, .. }
             | Self::TableOfContents { id: slot, .. }
             | Self::Table { id: slot, .. }
+            | Self::FileTree { id: slot, .. }
             | Self::Accordion { id: slot, .. }
             | Self::TabBar { id: slot, .. }
             | Self::TabBarWith { id: slot, .. }
@@ -3587,6 +3636,7 @@ impl<'a, Msg> Widget<'a, Msg> {
                 (Some(*id), WidgetIdTag::TableOfContents, "TableOfContents")
             }
             Self::Table { id, .. } => (Some(*id), WidgetIdTag::Table, "Table"),
+            Self::FileTree { id, .. } => (Some(*id), WidgetIdTag::FileTree, "FileTree"),
             Self::Accordion { id, .. } => (Some(*id), WidgetIdTag::Accordion, "Accordion"),
             Self::TabBar { id, .. }
             | Self::TabBarWith { id, .. }
@@ -3705,6 +3755,7 @@ impl<'a, Msg> Widget<'a, Msg> {
                 self.resolved_id(path)
             }
             Self::Table { .. } if self.table_is_interactive() => self.resolved_id(path),
+            Self::FileTree { .. } => self.resolved_id(path),
             _ => None,
         }
     }

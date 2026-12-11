@@ -1,5 +1,41 @@
 # Development Log
 
+## [2026-12-11T00:45:08-03:00] - Prepare the File Tree Commit - 0.58.0
+
+**Context:** Bump Rutter and commit the navigable FileTree foundation from item 70.1.
+
+**Challenge:** Synchronize version metadata without changing dependency resolution or including unrelated local edits.
+
+**Decision:** Follow the established pre-1.0 minor-bump convention for new public enum variants. Document the exhaustive-match changes and keep the rest of item 70.1 open. Exclude local changes to `.gitignore` and `examples/widgets/drawer_demo.rs`.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, `docs/FILE_TREE_PLAN.md`, `decisions/DEVLOG.md`, and the FileTree implementation, demo, and tests described below.
+
+**Validation:** Locked/offline Cargo metadata for `x86_64-unknown-linux-gnu` resolved Rutter 0.58.0; Cargo changed only the root package version in the lockfile. Package formatting, locked/offline all-targets/all-features Clippy with `-D warnings`, nine locked/offline all-features FileTree library and demo tests, and staged whitespace checks passed. The full suite and native smoke checks were run before the version-only bump, as recorded below.
+
+## [2026-12-10T13:36:01-03:00] - Implement the Navigable File Tree Foundation (70.1) - Unreleased
+
+**Context:** Deliver the first stage of item 70.1 and demonstrate the public widget with in-memory data, without implementing filesystem commands in Rutter.
+
+**Challenge:** Keep row identity, focus reveal, hit testing, and accessible actions consistent when branches expand, reorder, scroll, or become disabled.
+
+**Decision:** Use a validated, cheaply cloned snapshot and a flattened projection of expanded rows. The app owns selection and expansion and receives typed requests. Paint only intersecting rows, but expose the expanded hierarchy to AccessKit with clipped bounds and stable IDs. Keep the scrollbar at the physical right, like `ScrollView`, while mirroring row contents and inline navigation in RTL. Multi-selection, command permissions, editing, and transfers remain separate stages.
+
+**Files Changed:** `src/widgets/file_tree*`, `src/render/file_tree.rs`, `src/accessibility/file_tree.rs`, widget identity/layout and engine input/scroll integration, `examples/widgets/file_tree_demo.rs`, `README.md`, and `docs/FILE_TREE_PLAN.md`.
+
+**Validation:** `cargo +stable fmt -p rutter -- --check`, locked/offline all-targets/all-features Clippy with `-D warnings`, and Git whitespace checks passed. The `file_tree` filter passed nine tests, including nested scrolling, disabled actions, model topology, and raster coverage in both directions and themes at 1×, 1.5×, and 2×. The unfiltered all-targets/all-features suite passed 1,732 tests (44 ignored), and `--doc --all-features` passed 336 doctests. Xephyr/X11 with OpenGL exercised both demos at 800×600 dark and 320×450 light/dark, including keyboard expansion, reveal of the last of 200 fixtures, and opening it. Initial narrow captures showed the outer scrollbar overlapping RTL content and a truncated checkbox label. After reserving a separate gutter and shortening the label, the demo layout regression, Clippy, the binary build, and both native smoke runs passed again. Wayland, physical touch, and a real screen reader were not exercised.
+
+## [2026-12-08T23:01:13-03:00] - Plan the Full File Tree (70.1) - Unreleased
+
+**Context:** Extend item 70 from a navigable file tree to an explorer with file operations and selectively disabled items.
+
+**Challenge:** Make editing, batch actions, and transfers obey the same restrictions across mouse, keyboard, and accessibility without making the widget responsible for filesystem access.
+
+**Decision:** Plan typed requests against stable node keys and let the application perform operations and report results. Distinguish disabled items and subtrees from individual unavailable commands, preserve controlled selection, and require confirmation for deletion. Stage implementation around model and viewport, commands, transfers, and demo acceptance.
+
+**Files Changed:** `docs/FILE_TREE_PLAN.md` and this log.
+
+**Validation:** Reviewed the existing controlled widget, virtual viewport, context menu, text input, and drag/drop patterns. Reviewed the documentation diff and Git whitespace checks. No Rust source, dependencies, lockfile, version, or generated files changed; compilation, lint, and tests do not apply to this planning-only change.
+
 ## [2026-12-07T23:29:17-03:00] - Prepare the Toast Commit - 0.57.0
 
 **Context:** Bump the package version and commit the actionable, asynchronous, and compact legacy toast work from item 67.2.

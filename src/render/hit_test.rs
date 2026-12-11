@@ -113,6 +113,13 @@ pub enum HitResult<Msg> {
         id: u64,
         target: TableCellTarget,
     },
+    FileTreePress {
+        id: u64,
+        key: crate::FileTreeKey,
+        disclosure: bool,
+    },
+    /// Inert file tree space or a disabled row; do not dispatch through it.
+    FileTreeConsume,
     CustomPointer {
         id: u64,
         position: Point,
@@ -979,6 +986,34 @@ fn hit_test_impl<Msg: Clone>(
             path,
             resources,
         ),
+        Widget::FileTree { model, .. } => {
+            use crate::file_tree::geometry::Viewport;
+            let id = widget.resolved_id(path).unwrap();
+            let offset = widget_states
+                .get(&id)
+                .and_then(WidgetState::as_file_tree)
+                .map_or(0.0, |state| state.scroll.offset_y);
+            let viewport = Viewport::new(
+                (rect.width(), rect.height()),
+                offset,
+                node_layout_direction(taffy, node_id),
+                model.rows().len(),
+            );
+            let local = mouse - Point::new(rect.left, rect.top);
+            let hit = viewport
+                .index_at(local, model.rows().len())
+                .and_then(|index| {
+                    let row = model.rows()[index];
+                    let item = model.row_item(row);
+                    row.enabled.then(|| HitResult::FileTreePress {
+                        id,
+                        key: item.key(),
+                        disclosure: item.kind() == crate::FileTreeKind::Folder
+                            && viewport.frame(index, row.depth).disclosure.contains(local),
+                    })
+                });
+            hit.or(Some(HitResult::FileTreeConsume))
+        }
         Widget::Table { model, options, .. } => table_hit(
             widget,
             model,
@@ -2109,6 +2144,7 @@ fn collect_stateful_ids_impl<Msg>(
             path.pop();
         }
         Widget::Table { .. } => out.push((widget.resolved_id(path).unwrap(), "table")),
+        Widget::FileTree { .. } => out.push((widget.resolved_id(path).unwrap(), "file_tree")),
         Widget::ProgressBar {
             indeterminate: true,
             ..
@@ -3437,6 +3473,15 @@ fn find_scroll_focus_impl<Msg>(
             moves.then_some(ScrollFocusHit::Target(id))
         }
         Widget::Table { .. } => Some(ScrollFocusHit::Target(widget.resolved_id(path).unwrap())),
+        Widget::FileTree { .. } => {
+            let id = widget.resolved_id(path)?;
+            let delta = wheel?.1;
+            let scroll = &widget_states.get(&id)?.as_file_tree()?.scroll;
+            (delta.is_finite()
+                && ((delta > 0.0 && scroll.offset_y < scroll.max_offset())
+                    || (delta < 0.0 && scroll.offset_y > 0.0)))
+                .then_some(ScrollFocusHit::Target(id))
+        }
         Widget::VirtualList { .. }
         | Widget::VirtualListContent { .. }
         | Widget::VirtualListWithSelection { .. }
@@ -3784,6 +3829,28 @@ fn find_scrollbar_drag_hit_impl<Msg>(
             widget_states,
             path,
         ),
+        Widget::FileTree { model, .. } => {
+            use crate::file_tree::geometry::Viewport;
+            let id = widget.resolved_id(path).unwrap();
+            let scroll = &widget_states.get(&id)?.as_file_tree()?.scroll;
+            let size = (layout.size.width, layout.size.height);
+            let count = model.rows().len();
+            let thumb_h = Viewport::thumb_height(size, count)?;
+            let viewport = Viewport::new(size, scroll.offset_y, LayoutDirection::Ltr, count);
+            scrollbar_drag_hit(
+                id,
+                abs_pos,
+                size,
+                ScrollbarMetrics {
+                    current_offset: scroll.offset_y,
+                    viewport_h: size.1,
+                    content_h: Viewport::content_height(count),
+                    thumb_y: viewport.thumb_top(count, thumb_h),
+                    thumb_h,
+                },
+                mouse,
+            )
+        }
         Widget::VirtualList {
             item_count,
             item_height,

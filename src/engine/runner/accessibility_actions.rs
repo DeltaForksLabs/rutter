@@ -53,7 +53,15 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             if self.engine.layout_dirty {
                 self.engine.try_ensure_layout_for_input(size)?;
             }
-            changed |= self.handle_accessibility_action(request.action, request.target_node.0);
+            let custom = match request.data {
+                Some(accesskit::ActionData::CustomAction(id)) => Some(id),
+                _ => None,
+            };
+            changed |= self
+                .file_tree_accessibility_action(request.target_node.0, request.action, custom)
+                .unwrap_or_else(|| {
+                    self.handle_accessibility_action(request.action, request.target_node.0)
+                });
         }
         Ok(changed)
     }

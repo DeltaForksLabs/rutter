@@ -9,6 +9,8 @@ use taffy::prelude::{NodeId as LayoutNodeId, Size, Style};
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::keyboard::{KeyCode, KeyLocation, PhysicalKey};
 
+#[path = "file_tree_tests.rs"]
+mod file_tree;
 mod scroll;
 #[path = "tab_bar_tests.rs"]
 mod tabs;

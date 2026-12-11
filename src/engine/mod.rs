@@ -488,6 +488,7 @@ fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path:
         | Widget::VirtualGridContentWithSelection { .. } => {
             out.push(widget.keyboard_focus_id(path).unwrap())
         }
+        Widget::FileTree { .. } => out.push(widget.resolved_id(path).unwrap()),
         Widget::Table { .. } if widget.table_is_interactive() => {
             out.push(widget.keyboard_focus_id(path).unwrap())
         }
@@ -947,6 +948,12 @@ impl<Msg> std::fmt::Debug for PointerRegionRuntime<Msg> {
     }
 }
 
+#[derive(Debug, Clone)]
+struct FileTreeRuntime<Msg> {
+    model: crate::FileTreeModel,
+    on_event: crate::ChangeCallback<crate::FileTreeEvent, Msg>,
+}
+
 #[derive(Debug)]
 struct WidgetRuntimeCaches<Msg: Clone> {
     rtl_controls: HashSet<u64>,
@@ -987,6 +994,8 @@ struct WidgetRuntimeCaches<Msg: Clone> {
     vgrids: HashMap<u64, VGridRuntime<Msg>>,
     tables: HashMap<u64, TableRuntime<Msg>>,
     table_targets: HashMap<u64, TableAccessibilityTarget>,
+    file_trees: HashMap<u64, FileTreeRuntime<Msg>>,
+    file_tree_targets: HashMap<u64, (u64, crate::FileTreeKey)>,
     virtual_multi_selections: HashMap<u64, VirtualMultiSelectionRuntime<Msg>>,
     toast_dismiss: HashMap<u64, Msg>,
     toast_actions: HashMap<u64, Msg>,
@@ -1051,6 +1060,8 @@ impl<Msg: Clone> Default for WidgetRuntimeCaches<Msg> {
             vgrids: HashMap::new(),
             tables: HashMap::new(),
             table_targets: HashMap::new(),
+            file_trees: HashMap::new(),
+            file_tree_targets: HashMap::new(),
             virtual_multi_selections: HashMap::new(),
             toast_dismiss: HashMap::new(),
             toast_actions: HashMap::new(),
@@ -1124,6 +1135,8 @@ impl<Msg: Clone> WidgetRuntimeCaches<Msg> {
         self.vgrids.clear();
         self.tables.clear();
         self.table_targets.clear();
+        self.file_trees.clear();
+        self.file_tree_targets.clear();
         self.virtual_multi_selections.clear();
         self.toast_dismiss.clear();
         self.toast_actions.clear();
@@ -1342,6 +1355,7 @@ fn widget_state_matches_seed(state: &WidgetState, kind: &str) -> bool {
             | (WidgetState::VList(_), "vlist")
             | (WidgetState::VGrid(_), "vgrid")
             | (WidgetState::Table(_), "table")
+            | (WidgetState::FileTree(_), "file_tree")
     )
 }
 
@@ -2639,6 +2653,7 @@ impl<A: AppLogic> RutterEngine<A> {
                     "vlist" => WidgetState::VList(VirtualListState::default()),
                     "vgrid" => WidgetState::VGrid(VirtualGridState::default()),
                     "table" => WidgetState::Table(TableState::default()),
+                    "file_tree" => WidgetState::FileTree(Default::default()),
                     _ => WidgetState::Anim(AnimState::default()),
                 });
             if *kind == "anim" {
@@ -3438,6 +3453,7 @@ impl<A: AppLogic> RutterEngine<A> {
                         || state.as_vgrid().is_some()
                         || state.as_carousel().is_some()
                         || state.as_table().is_some()
+                        || state.as_file_tree().is_some()
                 })
             {
                 runtime_caches.disabled_scrolls.insert(id);
@@ -3607,6 +3623,61 @@ impl<A: AppLogic> RutterEngine<A> {
                         runtime,
                         "combo boxes",
                     )?;
+                }
+            }
+            Widget::FileTree {
+                model,
+                options,
+                on_event,
+                ..
+            } => {
+                let owner = widget.resolved_id(path).unwrap();
+                let viewport_height = layout.map_or(0.0, |layout| layout.size.height);
+                if let Some(state) = widget_states
+                    .get_mut(&owner)
+                    .and_then(WidgetState::as_file_tree_mut)
+                {
+                    state.scroll.set_geometry(
+                        crate::file_tree::geometry::Viewport::content_height(model.rows().len()),
+                        viewport_height,
+                    );
+                    let previous = state.active;
+                    state.active = previous
+                        .and_then(|key| model.replacement(key))
+                        .or_else(|| {
+                            options
+                                .selected
+                                .filter(|&key| model.enabled_index(key).is_some())
+                        })
+                        .or_else(|| model.first_enabled());
+                    let index = state.active.and_then(|key| model.enabled_index(key));
+                    if (previous != state.active || state.active_index != index)
+                        && let Some(index) = index
+                    {
+                        state.reveal(index);
+                    }
+                    state.active_index = index;
+                }
+                if !traversal.disabled {
+                    insert_runtime_entry(
+                        &mut runtime_caches.file_trees,
+                        owner,
+                        FileTreeRuntime {
+                            model: model.clone(),
+                            on_event: on_event.clone(),
+                        },
+                        "file trees",
+                    )?;
+                    for row in model.rows().iter().filter(|row| row.enabled) {
+                        let key = model.row_item(*row).key();
+                        let id = crate::widget::resolve_file_tree_row_id(owner, key);
+                        insert_runtime_entry(
+                            &mut runtime_caches.file_tree_targets,
+                            id,
+                            (owner, key),
+                            "file tree row targets",
+                        )?;
+                    }
                 }
             }
             _ if traversal.disabled => {}

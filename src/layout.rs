@@ -587,6 +587,7 @@ impl LayoutBlueprint {
             | Widget::InteractiveVirtualGridContentWith { style, .. }
             | Widget::InteractiveCarouselView { style, .. }
             | Widget::Table { style, .. }
+            | Widget::FileTree { style, .. }
             | Widget::VirtualList { style, .. }
             | Widget::VirtualListContent { style, .. }
             | Widget::InteractiveVirtualListContent { style, .. }

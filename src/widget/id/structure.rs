@@ -38,6 +38,7 @@ pub(crate) enum WidgetStructureKind {
     TableOfContentsAccordionCollapsed,
     TableOfContentsAccordionExpanded,
     Table,
+    FileTree,
     Tooltip,
     AccordionCollapsed,
     AccordionExpanded,
@@ -108,6 +109,7 @@ impl WidgetStructureKind {
             Self::TableOfContentsAccordionCollapsed => "TableOfContentsAccordionCollapsed",
             Self::TableOfContentsAccordionExpanded => "TableOfContentsAccordionExpanded",
             Self::Table => "Table",
+            Self::FileTree => "FileTree",
             Self::Tooltip => "Tooltip",
             Self::AccordionCollapsed => "AccordionCollapsed",
             Self::AccordionExpanded => "AccordionExpanded",
@@ -203,6 +205,7 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         }
         Widget::TableOfContents { .. } => Kind::TableOfContents,
         Widget::Table { .. } => Kind::Table,
+        Widget::FileTree { .. } => Kind::FileTree,
         Widget::Tooltip { .. } | Widget::TooltipWithKbd { .. } => Kind::Tooltip,
         Widget::Accordion { expanded: true, .. } => Kind::AccordionExpanded,
         Widget::Accordion { .. } => Kind::AccordionCollapsed,

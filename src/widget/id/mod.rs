@@ -443,6 +443,19 @@ impl WidgetIdVisitor {
                 origin,
             ),
             Widget::Table { model, .. } => self.register_table(model, widget, origin),
+            Widget::FileTree { model, .. } => {
+                let owner = widget.resolved_id(&self.path).unwrap();
+                for (index, item) in model.items().iter().enumerate() {
+                    self.insert_subwidget(
+                        super::resolve_file_tree_row_id(owner, item.key()),
+                        WidgetIdTag::FileTreeRow,
+                        "FileTreeRow",
+                        &[index],
+                        origin,
+                    )?;
+                }
+                Ok(())
+            }
             Widget::InteractiveVirtualGridContent { items, .. }
             | Widget::InteractiveVirtualGridContentWith { items, .. } => {
                 let collection = widget.resolved_id(&self.path).unwrap();

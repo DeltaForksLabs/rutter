@@ -91,6 +91,7 @@ mod dropdown_keyboard;
 mod dropdown_pointer;
 #[cfg(test)]
 mod dynamic_island_demo_tests;
+mod file_tree;
 #[cfg(test)]
 mod input_navigation_tests;
 #[cfg(test)]
@@ -555,6 +556,10 @@ fn apply_scrollbar_drag_offset(widget_state: &mut WidgetState, offset: f32, axis
         scroll_state.offset_y = offset;
         return;
     }
+    if let Some(tree_state) = widget_state.as_file_tree_mut() {
+        tree_state.scroll.set_offset(offset);
+        return;
+    }
     if let Some(list_state) = widget_state.as_vlist_mut() {
         list_state.scroll_y = offset;
         return;
@@ -638,6 +643,7 @@ fn is_double_click(
 }
 
 pub struct RutterRunner<A: AppLogic> {
+    last_file_tree_press: Option<(u64, crate::FileTreeKey)>,
     engine: RutterEngine<A>,
     active_window_id: Option<WindowId>,
     native_menu: Option<native_menu::NativeMenuSurface>,
@@ -692,6 +698,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             last_click_time: Instant::now(),
             last_click_pos: Point::new(0.0, 0.0),
             last_click_was_double: false,
+            last_file_tree_press: None,
             focused_input_rect: None,
             clock_redraw_at: None,
             fatal_error: None,
@@ -887,6 +894,17 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 }
                 if let Some(drag) = &self.engine.scroll_drag {
                     let id = drag.id;
+                    if self
+                        .engine
+                        .widget_states
+                        .get(&id)
+                        .and_then(WidgetState::as_file_tree)
+                        .is_some()
+                        && !self.engine.runtime_caches.file_trees.contains_key(&id)
+                    {
+                        self.engine.scroll_drag = None;
+                        return;
+                    }
                     let pointer = match drag.axis {
                         ScrollbarAxis::Horizontal => self.cursor_pos.x,
                         ScrollbarAxis::Vertical => self.cursor_pos.y,
@@ -1026,6 +1044,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 if self.engine.drawer_capture.is_some() {
                     return;
                 }
+                let previous_file_tree_press = self.last_file_tree_press.take();
                 // A pointer press can retain focus (e.g. on blank scroll content).
                 // Dismiss the focus-triggered hint without changing that focus.
                 if std::mem::replace(&mut self.engine.shortcut_focus_hint, false) {
@@ -1675,6 +1694,21 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                                 self.activate_table_target(id, target);
                             }
                         }
+                        HitResult::FileTreePress {
+                            id,
+                            key,
+                            disclosure,
+                        } => {
+                            if button == MouseButton::Left {
+                                let double =
+                                    is_double && previous_file_tree_press == Some((id, key));
+                                if !disclosure && !double {
+                                    self.last_file_tree_press = Some((id, key));
+                                }
+                                self.press_file_tree(id, key, disclosure, double);
+                            }
+                        }
+                        HitResult::FileTreeConsume => {}
                         HitResult::CustomPointer {
                             id,
                             position,
@@ -2320,7 +2354,10 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         self.close_dropdowns_except(retained_menu);
         if self.engine.focused_widget_id == focus_id {
             if reveal
-                && focus_id.is_some_and(|id| self.engine.runtime_caches.tab_items.contains_key(&id))
+                && focus_id.is_some_and(|id| {
+                    self.engine.runtime_caches.tab_items.contains_key(&id)
+                        || self.engine.runtime_caches.file_trees.contains_key(&id)
+                })
             {
                 self.engine.pending_focus_reveal = true;
                 self.engine.layout_dirty = true;
@@ -2360,6 +2397,14 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
 
         self.engine.focused_widget_id = focus_id;
         self.engine.pending_focus_reveal = reveal && focus_id.is_some();
+        if reveal
+            && let Some(state) = focus_id
+                .and_then(|id| self.engine.widget_states.get_mut(&id))
+                .and_then(WidgetState::as_file_tree_mut)
+            && let Some(index) = state.active_index
+        {
+            state.reveal(index);
+        }
         if let Some(id) = focus_id {
             if self.engine.runtime_caches.inputs.contains_key(&id) {
                 self.engine.ensure_input_state(id);
@@ -2607,6 +2652,18 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         }
         if self.engine.runtime_caches.tables.contains_key(&id) {
             return self.scroll_table(id, delta_x, delta_y);
+        }
+        if self.engine.runtime_caches.file_trees.contains_key(&id) && delta_y.is_finite() {
+            return self
+                .engine
+                .widget_states
+                .get_mut(&id)
+                .and_then(WidgetState::as_file_tree_mut)
+                .is_some_and(|state| {
+                    let previous = state.scroll.offset_y;
+                    state.scroll.scroll_by(delta_y);
+                    state.scroll.offset_y != previous
+                });
         }
         self.scroll_vertical_target(id, delta_y)
     }
@@ -2908,6 +2965,9 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             return true;
         }
         if self.handle_table_key(fid, key) {
+            return true;
+        }
+        if self.handle_file_tree_key(fid, key, repeat) {
             return true;
         }
 
