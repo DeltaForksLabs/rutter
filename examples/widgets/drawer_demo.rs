@@ -312,7 +312,7 @@ fn drawer_content<'a>(
 
 fn fill() -> Style {
     Style {
-        size: Size::percent(1.0),
+        size: Size::percent(1.0_f32),
         min_size: Size::zero(),
         ..Default::default()
     }

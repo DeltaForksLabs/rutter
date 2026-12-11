@@ -132,7 +132,10 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.58.0.** The [file tree](#file-tree) adds an app-controlled
+**Current version: 0.58.1.** The Drawer demo now uses an explicit `f32` for
+its fill percentage to avoid a compiler warning without changing layout.
+
+**Version 0.58.0** added the [file tree](#file-tree), an app-controlled
 hierarchy with stable keys, single selection, keyboard navigation, RTL, and
 disabled items or branches. Try `cargo run -- file_tree`. Exhaustive matches
 on `Widget` must handle `Widget::FileTree`. No new dependencies or data
