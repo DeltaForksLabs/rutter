@@ -239,13 +239,11 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         Widget::VirtualListContentWithSelection { .. } => Kind::VirtualListContentWithSelection,
         Widget::VirtualListWith { selection, .. } => match selection {
             super::super::VirtualSelectionWith::Single(_) => Kind::VirtualList,
-            super::super::VirtualSelectionWith::Multiple { .. } => Kind::VirtualListWithSelection,
+            _ => Kind::VirtualListWithSelection,
         },
         Widget::VirtualListContentWith { selection, .. } => match selection {
             super::super::VirtualSelectionWith::Single(_) => Kind::VirtualListContent,
-            super::super::VirtualSelectionWith::Multiple { .. } => {
-                Kind::VirtualListContentWithSelection
-            }
+            _ => Kind::VirtualListContentWithSelection,
         },
         Widget::VirtualGrid { .. } => Kind::VirtualGrid,
         Widget::VirtualGridContent { .. } => Kind::VirtualGridContent,
@@ -255,13 +253,11 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         Widget::VirtualGridContentWithSelection { .. } => Kind::VirtualGridContentWithSelection,
         Widget::VirtualGridWith { selection, .. } => match selection {
             super::super::VirtualSelectionWith::Single(_) => Kind::VirtualGrid,
-            super::super::VirtualSelectionWith::Multiple { .. } => Kind::VirtualGridWithSelection,
+            _ => Kind::VirtualGridWithSelection,
         },
         Widget::VirtualGridContentWith { selection, .. } => match selection {
             super::super::VirtualSelectionWith::Single(_) => Kind::VirtualGridContent,
-            super::super::VirtualSelectionWith::Multiple { .. } => {
-                Kind::VirtualGridContentWithSelection
-            }
+            _ => Kind::VirtualGridContentWithSelection,
         },
     }
 }

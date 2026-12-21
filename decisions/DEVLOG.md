@@ -1,5 +1,43 @@
 # Development Log
 
+## [2026-12-21T01:50:41-03:00] - Prepare Wayland Clipboard and Virtual Activation Commit - 0.59.0
+
+**Context:** Version and commit the native Wayland clipboard fix (71) and opt-in virtual collection activation (72) in Rutter.
+
+**Challenge:** Keep release metadata synchronized and document the new public selection variant without including unrelated local files or the separate downstream FreeBSD recipe (71.1).
+
+**Decision:** Use the established pre-1.0 minor-bump convention for new public enum variants. Preserve the existing constructors and note the exhaustive-match change. Keep `.gitignore` and the separate `quasar_panel` work out of this commit.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, this log, and the Rutter implementation, demo, documentation, and test files recorded below.
+
+**Validation:** Locked/offline Cargo metadata for Linux and FreeBSD, package formatting, and staged whitespace checks passed. At the user's request, tests were not rerun for this commit only. Pre-bump validation and its limits are recorded below.
+
+## [2026-12-21T00:37:10-03:00] - Activate Virtual Multiselection Items (72) - Unreleased
+
+**Context:** Let applications open items in index-based virtual lists and grids without interpreting selection changes as activation requests.
+
+**Challenge:** A second press may target another item or begin a drag, and selection updates may rebuild the source before the release. Existing selection-only policies must keep their behavior.
+
+**Decision:** Add the opt-in `VirtualSelectionWith::multiple_with_activation` policy and dispatch only after both unmodified clicks complete on the same collection and source index. Recheck live bounds and item eligibility on release. Enter and the AccessKit custom action use the active item without rewriting selection. Keep the original `VirtualSelection` enum and constructors unchanged; exhaustive matches on the captured enum require the new `MultipleWithActivation` arm. The vlist demo reports selection and opening separately and reserves an outer scrollbar gutter.
+
+**Files Changed:** `src/widget/{mod.rs,virtual_items.rs,id/structure.rs}`, virtual collection runtime and input in `src/engine`, `src/accessibility/mod.rs`, `src/render/mod.rs`, `examples/widgets/vlist_demo.rs`, `README.md`, and activation regressions.
+
+**Validation:** Locked/offline all-feature tests passed: the `virtual` library filter (67 passed, 2 ignored), `captured_collection` (6), `virtual_selection_widget_tests` (5), the final `virtual_activation` filter (3), the `vlist_demo` filter (3), and the new `multiple_with_activation` doctest. Package formatting, all-targets/all-features Clippy with `-D warnings`, the demo build, and Git whitespace checks passed. An isolated Weston/Xwayland smoke verified the single-click and double-click status at 800px and reviewed captures at 320px in light and dark. The full unfiltered suite, non-Linux desktops, and a real screen reader were not exercised for this change.
+
+## [2026-12-20T22:57:12-03:00] - Enable the Native Wayland Clipboard (71) - Unreleased
+
+**Context:** Allow Rutter layer-shell apps to initialize on Wayland sessions that expose clipboard data control but have no X11 display.
+
+**Challenge:** Engine startup requires an `arboard::Clipboard`; without arboard's Wayland backend even a compositor that offers data control cannot satisfy that requirement.
+
+**Alternatives:** Making the clipboard optional at startup would also address compositors without data control, but would require changing the clipboard contract exposed by app updates or introducing a project-owned service.
+
+**Decision:** Enable arboard's `wayland-data-control` feature on Linux and FreeBSD, preserving the existing X11 fallback and public API. Exercise clipboard round-trip and panel startup without `DISPLAY` on the private FRAYM smoke path. Document that sessions without either usable backend still fail. Keep the downstream Git pin unchanged until a fetchable revision exists.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `docs/WAYLAND_LAYER_SHELL.md`, `tests/native/layer_shell_smoke.py`, and `src/engine/multi_runner/layer_shell_integration.rs`. `README.md` clarifies the separate virtual multiselection activation limitation (72).
+
+**Validation:** Locked/offline Cargo metadata resolved the Linux and FreeBSD targets with the new feature. `cargo +stable test -p rutter --lib --all-features --locked --offline multi_runner -- --test-threads=1` passed 74 tests (10 ignored), and Clippy with `--lib --tests --all-features --locked --offline -- -D warnings`, formatting, Python AST parsing, and whitespace checks passed. The owned FRAYM smoke with `--wayland-clipboard-only` passed a text round-trip and rendered four layer-shell panels plus Settings without `DISPLAY`. The full FRAYM run reached those milestones but failed its later work-area assertion: after closing the top panel, Settings moved from y=80 to y=40 rather than y=0. Native FreeBSD compilation and the full test suite were not run.
+
 ## [2026-12-11T00:45:08-03:00] - Prepare the File Tree Commit - 0.58.0
 
 **Context:** Bump Rutter and commit the navigable FileTree foundation from item 70.1.

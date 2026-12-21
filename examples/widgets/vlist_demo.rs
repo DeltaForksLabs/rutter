@@ -9,7 +9,7 @@ use cosmic_text::FontSystem;
 use rutter::spacing;
 use taffy::prelude::*;
 
-use rutter::{AppLogic, RutterRunner, Theme, VirtualSelection, Widget};
+use rutter::{AppLogic, RutterRunner, Theme, VirtualSelectionWith, Widget};
 
 use super::{
     layout::{disabled_checkbox, responsive_width},
@@ -23,6 +23,7 @@ pub struct VListDemoState {
     pub theme: ExampleTheme,
     pub selected: Vec<usize>,
     pub filter: String,
+    opened: Option<usize>,
     disabled: bool,
 }
 
@@ -31,6 +32,7 @@ pub enum Msg {
     Theme(ExampleTheme),
     SetDisabled(bool),
     Selection(Vec<usize>),
+    Open(usize),
     Filter(String),
 }
 
@@ -59,7 +61,7 @@ impl AppLogic for VListDemo {
         let list_s = responsive_width(420.0, Dimension::length(400.0));
         let inp_s = responsive_width(420.0, Dimension::length(40.0));
 
-        super::layout::page("Virtual list", Widget::Column {
+        super::layout::page_with_document_gutter("Virtual list", Widget::Column {
             style: root,
             children: vec![
                 example_theme_selector(s.theme, Msg::Theme),
@@ -82,36 +84,37 @@ impl AppLogic for VListDemo {
                     is_password: false,
                 },
                 Widget::Text {
-                    content: list_selection_caption(&s.selected),
+                    content: format!(
+                        "{}\n{}",
+                        list_selection_caption(&s.selected),
+                        s.opened.map_or_else(
+                            || "Nenhum item aberto.".into(),
+                            |index| format!("Último item aberto: #{:04}", index + 1),
+                        ),
+                    ),
                     color: None,
                     size: 14.0,
                     style: Style::default(),
                 },
                 disabled_checkbox("Disable virtual list", s.disabled, Msg::SetDisabled),
-                Widget::virtual_list_with_selection(
+                Widget::virtual_list_with_selection_with(
                     32.0,
                     TOTAL_ITEMS,
-                    &|i| {
-                        Some(format!(
-                            "Item #{:04} — evento de log do framework #{}",
-                            i + 1,
-                            i * 7 + 1
-                        ))
-                    },
-                    VirtualSelection::multiple(&s.selected, Msg::Selection),
+                    &|i| Some(format!("Item #{:04} — log #{}", i + 1, i * 7 + 1)),
+                    VirtualSelectionWith::multiple_with_activation(&s.selected, Msg::Selection, Msg::Open),
                     list_s,
                 )
                 .with_id(60)
                 .enabled(!s.disabled),
                 Widget::Text {
-                    content: "Arraste para selecionar um intervalo. Shift estende; Ctrl/Command alterna ou adiciona."
+                    content: "Arraste para selecionar um intervalo. Shift estende; Ctrl/Command alterna ou adiciona. Abra com duplo clique ou Enter."
                         .into(),
                     color: None,
                     size: 11.0,
                     style: Style::default(),
                 },
             ],
-        })
+        }, rutter::layout::SCROLLBAR_W + 2.0 + spacing::SM)
     }
 
     fn update(s: &mut VListDemoState, msg: Msg, _: &mut Clipboard) {
@@ -119,6 +122,7 @@ impl AppLogic for VListDemo {
             Msg::Theme(theme) => s.theme = theme,
             Msg::SetDisabled(disabled) => s.disabled = disabled,
             Msg::Selection(selected) => s.selected = selected,
+            Msg::Open(index) => s.opened = Some(index),
             Msg::Filter(v) => s.filter = v,
         }
     }

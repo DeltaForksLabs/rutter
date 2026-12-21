@@ -153,6 +153,8 @@ Build tests first; graphical checks must run sequentially:
 ```sh
 CARGO_BUILD_JOBS=2 cargo test --locked --offline --lib --no-run
 python3 tests/native/layer_shell_smoke.py --fraym /absolute/path/to/fraym
+# Check clipboard and initial layer frames independently of popup/work-area checks:
+python3 tests/native/layer_shell_smoke.py --fraym /absolute/path/to/fraym --wayland-clipboard-only
 # Alternate layer-supporting compositor (requires Weston, Xwayland, labwc, xprop,
 # libX11/libXtst, software EGL, and wlr-randr for scale/removal probes):
 python3 tests/native/layer_shell_smoke.py --labwc /absolute/path/to/labwc --wlr-randr /absolute/path/to/wlr-randr
@@ -165,12 +167,22 @@ python3 tests/native/layer_shell_smoke.py --labwc /absolute/path/to/labwc --wlr-
 python3 tests/native/layer_shell_smoke.py --labwc /absolute/path/to/labwc --wlr-randr /absolute/path/to/wlr-randr --remove-output --retained-renderer
 ```
 
-The driver creates private Weston/Xwayland sockets for the host and clipboard,
-clears inherited display/session addresses, and sends XTEST only to its owned host.
+The driver creates private Weston/Xwayland sockets, clears inherited
+display/session addresses, and sends XTEST only to its owned host.
+For FRAYM, the Rutter client has no `DISPLAY`: it opens the native Wayland
+clipboard, writes and reads test text on the private compositor, then runs the
+layer-shell checks. The labwc route retains its private X11 fallback.
 `--keep` preserves logs under `/tmp/opencode`. Each ignored Rust fixture runs in its
 own process. The unsupported test uses Weston without layer-shell and also creates
 an ordinary window. The layer test renders four colored panels plus Settings and
 uses actual compositor-delivered Wayland presses for menu selection.
+
+On Linux and FreeBSD, Rutter enables arboard's `wayland-data-control` backend.
+When `WAYLAND_DISPLAY` is set, arboard tries the compositor's `ext-data-control`
+or `wlr-data-control` protocol before falling back to X11. A Wayland-only
+session needs one of those protocols exposed to the client. If neither Wayland
+data control nor an X11 clipboard can be opened, engine initialization still
+returns a clipboard error.
 
 **Established on labwc 0.7.1 / wlroots 0.17.1:** compositor pixel probes at all four
 edges and outside compact lengths; real OpenGL frames; work-area height 760 with a

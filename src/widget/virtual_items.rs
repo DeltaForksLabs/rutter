@@ -384,6 +384,24 @@ pub(crate) fn interactive_item_disabled<Msg>(
 }
 
 impl<Msg> Widget<'_, Msg> {
+    pub(crate) fn is_virtual_item_activatable(&self, index: usize) -> bool {
+        match self {
+            Widget::VirtualListWith {
+                items, item_count, ..
+            }
+            | Widget::VirtualGridWith {
+                items, item_count, ..
+            } => index < *item_count && items(index).is_some(),
+            Widget::VirtualListContentWith {
+                items, item_count, ..
+            }
+            | Widget::VirtualGridContentWith {
+                items, item_count, ..
+            } => index < *item_count && items(index).is_some_and(|item| !item.is_disabled()),
+            _ => false,
+        }
+    }
+
     /// Resolves nested keyed collections through their live runtime windows.
     /// Only the target collection may build an arbitrary requested source index.
     pub(crate) fn interactive_item_disabled(
@@ -396,9 +414,26 @@ impl<Msg> Widget<'_, Msg> {
             collection_id,
             index,
             states,
+            activation: false,
         }
         .visit(self, &mut Vec::new())
         .unwrap_or(false)
+    }
+
+    pub(crate) fn virtual_item_can_activate(
+        &self,
+        collection_id: u64,
+        index: usize,
+        states: &HashMap<u64, WidgetState>,
+    ) -> bool {
+        InteractiveItemEligibility {
+            collection_id,
+            index,
+            states,
+            activation: true,
+        }
+        .visit(self, &mut Vec::new())
+            == Some(false)
     }
 }
 
@@ -406,6 +441,7 @@ struct InteractiveItemEligibility<'a> {
     collection_id: u64,
     index: usize,
     states: &'a HashMap<u64, WidgetState>,
+    activation: bool,
 }
 
 impl InteractiveItemEligibility<'_> {
@@ -413,6 +449,9 @@ impl InteractiveItemEligibility<'_> {
         let widget = widget.without_direction_provider();
         match widget {
             Widget::Disabled { child } => self.visit(child, path).map(|_| true),
+            _ if self.activation && widget.resolved_id(path) == Some(self.collection_id) => {
+                Some(!widget.is_virtual_item_activatable(self.index))
+            }
             Widget::InteractiveVirtualListContent { items, .. }
             | Widget::InteractiveVirtualListContentWith { items, .. }
             | Widget::InteractiveVirtualGridContentWith { items, .. }

@@ -60,6 +60,11 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             changed |= self
                 .file_tree_accessibility_action(request.target_node.0, request.action, custom)
                 .unwrap_or_else(|| {
+                    if request.action == accesskit::Action::CustomAction
+                        && custom == Some(crate::engine::VIRTUAL_ACTIVATE_ACTION_ID)
+                    {
+                        return self.activate_current_virtual_multi_item(request.target_node.0);
+                    }
                     self.handle_accessibility_action(request.action, request.target_node.0)
                 });
         }

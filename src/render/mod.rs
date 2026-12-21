@@ -4097,14 +4097,17 @@ fn configured_virtual_selection<Msg>(
     item_count: usize,
     single_selected: Option<usize>,
 ) -> BTreeSet<usize> {
-    match widget.virtual_selection().unwrap() {
-        VirtualSelectionWith::Single(_) => legacy_virtual_selection(single_selected),
-        VirtualSelectionWith::Multiple { selected, .. } => selected
-            .iter()
-            .copied()
-            .filter(|index| *index < item_count)
-            .collect(),
-    }
+    let Some(selected) = widget
+        .virtual_selection()
+        .and_then(|policy| policy.selected_indices())
+    else {
+        return legacy_virtual_selection(single_selected);
+    };
+    selected
+        .iter()
+        .copied()
+        .filter(|index| *index < item_count)
+        .collect()
 }
 
 fn draw_carousel_view<'w, Msg>(

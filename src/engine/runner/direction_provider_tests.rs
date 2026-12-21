@@ -16,6 +16,8 @@ mod scroll;
 mod tabs;
 #[path = "toast_tests.rs"]
 mod toasts;
+#[path = "virtual_activation_tests.rs"]
+mod virtual_activation;
 
 const WINDOW: WindowId = WindowId::from_raw(1);
 const PAGE: (u32, u32) = (320, 240);

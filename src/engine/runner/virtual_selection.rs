@@ -1,9 +1,11 @@
 // Copyright (c) DeltaForks Labs
 // Licensed under the MIT License OR Apache-2.0.
 
+use skia_safe::Point;
+use std::time::Instant;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use super::{RutterRunner, is_activation_key};
+use super::{RutterRunError, RutterRunner, is_activation_key, is_double_click};
 use crate::app::AppLogic;
 use crate::engine::VirtualMultiSelectionRuntime;
 use crate::engine::virtual_selection::{
@@ -25,7 +27,130 @@ enum SelectionUpdate {
     ActiveOnly,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum VirtualMultiClick {
+    Pressed {
+        target: VirtualClickTarget,
+        double: bool,
+    },
+    Released(VirtualClickTarget),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct VirtualClickTarget {
+    owner: u64,
+    index: usize,
+    time: Instant,
+    position: Point,
+}
+
+impl VirtualClickTarget {
+    fn contains(self, position: Point) -> bool {
+        super::within_click_distance(position, self.position)
+    }
+}
+
 impl<A: AppLogic + 'static> RutterRunner<A> {
+    pub(super) fn press_virtual_multi_item(
+        &mut self,
+        id: u64,
+        index: usize,
+        time: Instant,
+        previous: Option<VirtualMultiClick>,
+    ) {
+        let can_activate = self.engine.modifiers.state().is_empty()
+            && self.virtual_multi_item_can_activate(id, index);
+        if !self.select_virtual_multi_item(id, index) || !can_activate {
+            return;
+        }
+        let position = self.engine.last_mouse_pos;
+        let double = matches!(previous, Some(VirtualMultiClick::Released(click))
+            if (click.owner, click.index) == (id, index)
+                && is_double_click(time, click.time, position, click.position, false));
+        self.virtual_multi_click = Some(VirtualMultiClick::Pressed {
+            target: VirtualClickTarget {
+                owner: id,
+                index,
+                time,
+                position,
+            },
+            double,
+        });
+    }
+
+    pub(super) fn cancel_virtual_multi_click_on_motion(&mut self) {
+        if matches!(self.virtual_multi_click, Some(VirtualMultiClick::Pressed { target, .. })
+            if !target.contains(self.engine.last_mouse_pos))
+        {
+            self.virtual_multi_click = None;
+        }
+    }
+
+    pub(super) fn release_virtual_multi_click(&mut self) -> Result<bool, RutterRunError> {
+        let Some(VirtualMultiClick::Pressed { target, double }) = self.virtual_multi_click.take()
+        else {
+            return Ok(false);
+        };
+        if !target.contains(self.engine.last_mouse_pos) {
+            return Ok(false);
+        }
+        self.refresh_layout_before_keyboard_input()?;
+        if self.virtual_multi_pointer_index_at_cursor(target.owner)? != Some(target.index) {
+            return Ok(false);
+        }
+        if double {
+            return Ok(self.activate_virtual_multi_item(target.owner, target.index));
+        }
+        if self.virtual_multi_item_can_activate(target.owner, target.index) {
+            self.virtual_multi_click = Some(VirtualMultiClick::Released(target));
+        }
+        Ok(false)
+    }
+
+    pub(super) fn activate_current_virtual_multi_item(&mut self, owner: u64) -> bool {
+        let Some(index) = self
+            .engine
+            .virtual_multi_selection_states
+            .get(&owner)
+            .and_then(VirtualMultiSelectionState::active)
+        else {
+            return false;
+        };
+        self.activate_virtual_multi_item(owner, index)
+    }
+
+    fn virtual_multi_item_can_activate(&mut self, owner: u64, index: usize) -> bool {
+        let caches = &self.engine.runtime_caches;
+        if !caches.focus_order.contains(&owner)
+            || caches.viewport_geometry.hidden_focus.contains(&owner)
+            || !caches
+                .virtual_multi_selections
+                .get(&owner)
+                .is_some_and(|runtime| index < runtime.item_count && runtime.on_activate.is_some())
+        {
+            return false;
+        }
+        A::view(&mut self.engine.app_state).virtual_item_can_activate(
+            owner,
+            index,
+            &self.engine.widget_states,
+        )
+    }
+
+    fn activate_virtual_multi_item(&mut self, owner: u64, index: usize) -> bool {
+        if !self.virtual_multi_item_can_activate(owner, index) {
+            return false;
+        }
+        let message = self.engine.runtime_caches.virtual_multi_selections[&owner]
+            .on_activate
+            .as_ref()
+            .unwrap()
+            .call(index);
+        self.deliver_message(message);
+        self.engine.layout_dirty = true;
+        true
+    }
+
     pub(super) fn select_virtual_multi_item(&mut self, id: u64, index: usize) -> bool {
         if self.virtual_multi_item_disabled(id, index) {
             return false;
@@ -46,6 +171,11 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     pub(super) fn extend_virtual_multi_pointer_selection(&mut self, id: u64, index: usize) -> bool {
+        if matches!(self.virtual_multi_click, Some(VirtualMultiClick::Pressed { target, .. })
+            if (target.owner, target.index) != (id, index))
+        {
+            self.virtual_multi_click = None;
+        }
         let Some(runtime) = self
             .engine
             .runtime_caches
@@ -136,6 +266,15 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         modifiers: ModifiersState,
         runtime: &VirtualMultiSelectionRuntime<A::Message>,
     ) -> bool {
+        if runtime.on_activate.is_some()
+            && modifiers.is_empty()
+            && *key == Key::Named(NamedKey::Enter)
+        {
+            if !repeat {
+                self.activate_current_virtual_multi_item(id);
+            }
+            return true;
+        }
         if primary_selection_modifier(modifiers) && is_select_all_key(key) {
             return repeat || self.select_all_virtual_multi_items(id);
         }
@@ -531,6 +670,7 @@ mod tests {
     fn multi_selection_wheel_scrolls_list_and_grid_states() {
         let list_runtime = VirtualMultiSelectionRuntime {
             on_change: crate::ChangeCallback::new(|_| ()),
+            on_activate: None,
             item_count: 20,
             item_height: 20.0,
             layout: VirtualMultiSelectionLayout::List,
@@ -538,6 +678,7 @@ mod tests {
         };
         let grid_runtime = VirtualMultiSelectionRuntime {
             on_change: crate::ChangeCallback::new(|_| ()),
+            on_activate: None,
             item_count: 20,
             item_height: 20.0,
             layout: VirtualMultiSelectionLayout::Grid { columns: 2 },

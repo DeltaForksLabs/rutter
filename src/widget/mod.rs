@@ -201,6 +201,11 @@ pub enum VirtualSelectionWith<'a, Msg> {
         selected: &'a [usize],
         on_change: ChangeCallback<Vec<usize>, Msg>,
     },
+    MultipleWithActivation {
+        selected: &'a [usize],
+        on_change: ChangeCallback<Vec<usize>, Msg>,
+        on_activate: ChangeCallback<usize, Msg>,
+    },
 }
 
 impl<Msg> Clone for VirtualSelectionWith<'_, Msg> {
@@ -213,6 +218,15 @@ impl<Msg> Clone for VirtualSelectionWith<'_, Msg> {
             } => Self::Multiple {
                 selected,
                 on_change: on_change.clone(),
+            },
+            Self::MultipleWithActivation {
+                selected,
+                on_change,
+                on_activate,
+            } => Self::MultipleWithActivation {
+                selected,
+                on_change: on_change.clone(),
+                on_activate: on_activate.clone(),
             },
         }
     }
@@ -232,6 +246,55 @@ impl<'a, Msg> VirtualSelectionWith<'a, Msg> {
         Self::Multiple {
             selected,
             on_change: ChangeCallback::new(on_change),
+        }
+    }
+
+    /// Adds a separate activation callback to a controlled virtual list or grid.
+    ///
+    /// Two unmodified left clicks on the same source index, or Enter on the
+    /// active item, request activation. Selection remains controlled by
+    /// `on_change`; keyboard activation does not replace the selection.
+    /// This is an index-based policy: use a distinct widget ID when swapping
+    /// datasets, and resolve the index against the current source in the app.
+    ///
+    /// ```
+    /// use rutter::{VirtualSelectionWith, Widget};
+    /// use taffy::prelude::Style;
+    ///
+    /// enum Msg { Select(Vec<usize>), Open(usize) }
+    /// let rows = |index| Some(format!("File {index}"));
+    /// let selection = VirtualSelectionWith::multiple_with_activation(
+    ///     &[0], Msg::Select, Msg::Open,
+    /// );
+    /// let _ = Widget::virtual_list_with_selection_with(
+    ///     32.0, 10, &rows, selection, Style::default(),
+    /// );
+    /// ```
+    pub fn multiple_with_activation(
+        selected: &'a [usize],
+        on_change: impl Fn(Vec<usize>) -> Msg + Send + Sync + 'static,
+        on_activate: impl Fn(usize) -> Msg + Send + Sync + 'static,
+    ) -> Self {
+        Self::MultipleWithActivation {
+            selected,
+            on_change: ChangeCallback::new(on_change),
+            on_activate: ChangeCallback::new(on_activate),
+        }
+    }
+
+    pub(crate) fn selected_indices(&self) -> Option<&'a [usize]> {
+        match self {
+            Self::Single(_) => None,
+            Self::Multiple { selected, .. } | Self::MultipleWithActivation { selected, .. } => {
+                Some(selected)
+            }
+        }
+    }
+
+    pub(crate) fn activation_callback(&self) -> Option<&ChangeCallback<usize, Msg>> {
+        match self {
+            Self::MultipleWithActivation { on_activate, .. } => Some(on_activate),
+            _ => None,
         }
     }
 }

@@ -1674,6 +1674,7 @@ fn apply_leaf_props<Msg>(
     apply_numeric_props(node, widget);
     apply_input_props(node, widget, inputs.input_states, path);
     apply_collection_props(node, widget);
+    apply_virtual_activation_action(node, widget, inputs.widget_states, path);
     if widget.keyboard_focus_id(path).is_some() {
         node.add_action(Action::Focus);
     }
@@ -2046,11 +2047,38 @@ fn set_clock_label(node: &mut Node, label: &str, time_zone: TimeZone, format: Cl
 }
 
 fn set_multiselectable_if_needed<Msg>(node: &mut Node, widget: &Widget<'_, Msg>) {
-    if matches!(
-        widget.virtual_selection(),
-        Some(VirtualSelectionWith::Multiple { .. })
-    ) {
+    if widget
+        .virtual_selection()
+        .is_some_and(|policy| policy.selected_indices().is_some())
+    {
         node.set_multiselectable();
+    }
+}
+
+fn apply_virtual_activation_action<Msg>(
+    node: &mut Node,
+    widget: &Widget<'_, Msg>,
+    states: &HashMap<u64, WidgetState>,
+    path: &[usize],
+) {
+    if widget
+        .virtual_selection()
+        .is_none_or(|policy| policy.activation_callback().is_none())
+    {
+        return;
+    }
+    let Some(state) = widget.resolved_id(path).and_then(|id| states.get(&id)) else {
+        return;
+    };
+    let active = state
+        .as_vlist()
+        .and_then(|list| list.selected_row)
+        .or_else(|| state.as_vgrid().and_then(|grid| grid.selected_item));
+    if active.is_some_and(|index| widget.is_virtual_item_activatable(index)) {
+        node.set_custom_actions(vec![accesskit::CustomAction {
+            id: crate::engine::VIRTUAL_ACTIVATE_ACTION_ID,
+            description: "Activate current item".into(),
+        }]);
     }
 }
 
@@ -2059,10 +2087,10 @@ fn virtual_selection_label<Msg>(
     single_label: &'static str,
     multiple_label: &'static str,
 ) -> &'static str {
-    if matches!(
-        widget.virtual_selection(),
-        Some(VirtualSelectionWith::Multiple { .. })
-    ) {
+    if widget
+        .virtual_selection()
+        .is_some_and(|policy| policy.selected_indices().is_some())
+    {
         return multiple_label;
     }
     single_label

@@ -1,6 +1,6 @@
 [package]
 name    = "rutter"
-version = "0.58.1"
+version = "0.59.0"
 edition = "2024"
 # Let-chains used by the engine and hit-testing require Rust 1.88 (stabilized
 # there); declared so older toolchains fail with a clear message instead of a
@@ -18,7 +18,6 @@ winit       = { version = "=0.31.0-beta.3", path = "vendor/rutter-winit/winit" }
 taffy       = "0.10.1"
 skia-safe   = { version = "0.93.1", features = ["gl", "svg", "vulkan", "textlayout"] }
 cosmic-text = "0.18.2"
-arboard     = "3.6.1"
 chrono      = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz   = "0.10.4"
 accesskit   = "0.25.1"
@@ -46,6 +45,13 @@ serde = { version = "=1.0.228", features = ["derive"], optional = true }
 serde_json = { version = "=1.0.145", optional = true }
 # Effective UID is required to verify the caller-owned private socket directory.
 libc = { version = "0.2", optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+# Layer-shell clients can start before Xwayland (or without it entirely).
+arboard = { version = "3.6.1", features = ["wayland-data-control"] }
+
+[target.'cfg(not(any(target_os = "linux", target_os = "freebsd")))'.dependencies]
+arboard = "3.6.1"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Native X11 integration exercises a real Rutter widget with XTEST input.

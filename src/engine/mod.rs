@@ -907,10 +907,36 @@ struct VGridRuntime<Msg> {
 #[derive(Debug, Clone)]
 pub(crate) struct VirtualMultiSelectionRuntime<Msg> {
     pub(crate) on_change: ChangeCallback<Vec<usize>, Msg>,
+    pub(crate) on_activate: Option<ChangeCallback<usize, Msg>>,
     pub(crate) item_count: usize,
     pub(crate) item_height: f32,
     pub(crate) layout: VirtualMultiSelectionLayout,
     pub(crate) geometry: Option<Rc<grid_geometry::GridGeometry>>,
+}
+
+pub(crate) const VIRTUAL_ACTIVATE_ACTION_ID: i32 = 1;
+
+type VirtualMultiCallbacks<'a, Msg> = (
+    &'a [usize],
+    ChangeCallback<Vec<usize>, Msg>,
+    Option<ChangeCallback<usize, Msg>>,
+);
+
+fn virtual_multi_callbacks<Msg>(
+    selection: VirtualSelectionWith<'_, Msg>,
+) -> VirtualMultiCallbacks<'_, Msg> {
+    match selection {
+        VirtualSelectionWith::Multiple {
+            selected,
+            on_change,
+        } => (selected, on_change, None),
+        VirtualSelectionWith::MultipleWithActivation {
+            selected,
+            on_change,
+            on_activate,
+        } => (selected, on_change, Some(on_activate)),
+        VirtualSelectionWith::Single(_) => unreachable!("expected a multiple selection policy"),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -4255,10 +4281,8 @@ impl<A: AppLogic> RutterEngine<A> {
                         item_count: *item_count,
                     },
                 )?,
-                VirtualSelectionWith::Multiple {
-                    selected,
-                    on_change,
-                } => {
+                selection => {
+                    let (selected, on_change, on_activate) = virtual_multi_callbacks(selection);
                     let id = widget.resolved_id(path).unwrap();
                     sync_virtual_multi_selection_runtime(
                         runtime_caches,
@@ -4269,6 +4293,7 @@ impl<A: AppLogic> RutterEngine<A> {
                         selected,
                         VirtualMultiSelectionRuntime {
                             on_change,
+                            on_activate,
                             item_count: *item_count,
                             item_height: *item_height,
                             layout: VirtualMultiSelectionLayout::List,
@@ -4338,6 +4363,7 @@ impl<A: AppLogic> RutterEngine<A> {
                         selected,
                         VirtualMultiSelectionRuntime {
                             on_change,
+                            on_activate: None,
                             item_count: items.len(),
                             item_height: geometry.item_height(),
                             layout: VirtualMultiSelectionLayout::Grid { columns: *columns },
@@ -4444,10 +4470,8 @@ impl<A: AppLogic> RutterEngine<A> {
                         ),
                     },
                 )?,
-                VirtualSelectionWith::Multiple {
-                    selected,
-                    on_change,
-                } => {
+                selection => {
+                    let (selected, on_change, on_activate) = virtual_multi_callbacks(selection);
                     let id = widget.resolved_id(path).unwrap();
                     sync_virtual_multi_selection_runtime(
                         runtime_caches,
@@ -4458,6 +4482,7 @@ impl<A: AppLogic> RutterEngine<A> {
                         selected,
                         VirtualMultiSelectionRuntime {
                             on_change,
+                            on_activate,
                             item_count: *item_count,
                             item_height: *item_height,
                             layout: VirtualMultiSelectionLayout::Grid { columns: *columns },

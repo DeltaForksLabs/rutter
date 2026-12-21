@@ -169,10 +169,12 @@ def main():
     retained = parser.add_mutually_exclusive_group()
     retained.add_argument("--retained-layer", action="store_true", help="Run the fork consumer that ignores CloseRequested and retains windows/states")
     retained.add_argument("--retained-renderer", action="store_true", help="Retain OpenGL renderers across targeted output removal and verify cleanup")
+    retained.add_argument("--wayland-clipboard-only", action="store_true", help="Check clipboard round-trip and initial panel frames on FRAYM without DISPLAY")
     args = parser.parse_args()
     binary = args.fraym or args.labwc
     assert not args.remove_output or (args.labwc and args.wlr_randr), "Output removal probe requires labwc and --wlr-randr"
     assert not args.retained_renderer or args.remove_output, "Retained renderer probe requires --remove-output"
+    assert not args.wayland_clipboard_only or args.fraym, "Clipboard-only probe requires FRAYM"
     assert binary.is_absolute() and os.access(binary, os.X_OK)
     root = Path(tempfile.mkdtemp(prefix="rutter-layer-", dir="/tmp/opencode"))
     # Keep automatic compositor naming away from wayland-0, even in this private directory.
@@ -261,11 +263,25 @@ def main():
         env["RUTTER_LAYER_LIVE_INPUT"] = "1"
         if args.remove_output:
             env["RUTTER_LAYER_REMOVE_OUTPUT"] = "1"
+        client_env = env.copy()
+        client_env.pop("RUTTER_LAYER_WAYLAND_CLIPBOARD", None)
+        if args.fraym:
+            # The compositor still uses the private X11 host. Its Rutter client
+            # must initialize and use the clipboard with no X11 connection.
+            client_env.pop("DISPLAY")
+            client_env["RUTTER_LAYER_WAYLAND_CLIPBOARD"] = "only" if args.wayland_clipboard_only else "1"
         with (root / "client.log").open("w") as log:
-            client = subprocess.Popen(["cargo", "test", "--locked", "--offline", "--lib", "native_layer_shell_panels_settings_and_popup_share_runner", "--", "--ignored", "--nocapture"], env=env, stdout=log, stderr=subprocess.STDOUT)
+            client = subprocess.Popen(["cargo", "test", "--locked", "--offline", "--lib", "native_layer_shell_panels_settings_and_popup_share_runner", "--", "--ignored", "--nocapture"], env=client_env, stdout=log, stderr=subprocess.STDOUT)
         children.append(client)
         wait_for(lambda: "LAYER_READY" in (root / "client.log").read_text(), "rendered panels and Settings")
         if args.fraym:
+            assert "LAYER_WAYLAND_CLIPBOARD_OK" in (root / "client.log").read_text()
+            if args.wayland_clipboard_only:
+                client.wait(timeout=20)
+                assert client.returncode == 0, (root / "client.log").read_text()
+                print("PASS: native Wayland clipboard round-trip and rendered panels without DISPLAY")
+                success = True
+                return
             before = ctl(root / "ipc.sock")
             print("FRAYM reserved scene", json.dumps(before), flush=True)
             settings = next(window for window in before["windows"] if window.get("title") == "Rutter layer Settings")

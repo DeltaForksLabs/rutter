@@ -638,8 +638,11 @@ fn is_double_click(
 ) -> bool {
     !last_click_was_double
         && now.duration_since(last_click_time) < Duration::from_millis(300)
-        && (cursor.x - last_click_pos.x).abs() < 5.0
-        && (cursor.y - last_click_pos.y).abs() < 5.0
+        && within_click_distance(cursor, last_click_pos)
+}
+
+fn within_click_distance(a: Point, b: Point) -> bool {
+    (a.x - b.x).abs() < 5.0 && (a.y - b.y).abs() < 5.0
 }
 
 pub struct RutterRunner<A: AppLogic> {
@@ -651,6 +654,7 @@ pub struct RutterRunner<A: AppLogic> {
     cursor_pos: Point,
     cursor_physical: PhysicalPosition<f64>,
     virtual_multi_pointer_capture: Option<u64>,
+    virtual_multi_click: Option<virtual_selection::VirtualMultiClick>,
     custom_pointer_capture: Option<custom::CustomPointerCapture>,
     pointer_region_capture: Option<pointer_region::PointerRegionCapture<A::Message>>,
     pointer_region_hovered: std::collections::HashSet<u64>,
@@ -689,6 +693,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             cursor_pos: Point::new(0.0, 0.0),
             cursor_physical: PhysicalPosition::new(0.0, 0.0),
             virtual_multi_pointer_capture: None,
+            virtual_multi_click: None,
             custom_pointer_capture: None,
             pointer_region_capture: None,
             pointer_region_hovered: std::collections::HashSet::new(),
@@ -842,6 +847,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 el.exit();
             }
             WindowEvent::SurfaceResized(size) => {
+                self.virtual_multi_click = None;
                 self.cancel_drawer_capture();
                 if size.width == 0 || size.height == 0 {
                     return;
@@ -852,11 +858,17 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.redraw();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.virtual_multi_click = None;
                 self.cancel_drawer_capture();
                 self.engine.update_scale(scale_factor);
                 self.redraw();
             }
-            WindowEvent::ModifiersChanged(m) => self.engine.modifiers = m,
+            WindowEvent::ModifiersChanged(m) => {
+                if !m.state().is_empty() {
+                    self.virtual_multi_click = None;
+                }
+                self.engine.modifiers = m;
+            }
             WindowEvent::Ime(Ime::Commit(text)) if self.engine.drawer_capture.is_none() => {
                 if let Err(error) = self.refresh_layout_before_keyboard_input() {
                     self.terminate_for_error(el, error);
@@ -870,6 +882,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 ..
             } => {
                 self.update_cursor_position(position);
+                self.cancel_virtual_multi_click_on_motion();
                 if self.engine.drawer_capture.is_some() {
                     self.move_drawer_capture(PointerKind::Mouse, position);
                     return;
@@ -1041,6 +1054,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
             ) =>
             {
                 self.update_cursor_position(position);
+                let previous_virtual_click = self.virtual_multi_click.take();
                 if self.engine.drawer_capture.is_some() {
                     return;
                 }
@@ -1615,7 +1629,12 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                                     .virtual_multi_selections
                                     .contains_key(&id);
                                 if is_multi_selection {
-                                    self.select_virtual_multi_item(id, index);
+                                    self.press_virtual_multi_item(
+                                        id,
+                                        index,
+                                        now,
+                                        previous_virtual_click,
+                                    );
                                 } else {
                                     if let Some(ws) = self.engine.widget_states.get_mut(&id)
                                         && let Some(vl) = ws.as_vlist_mut()
@@ -1649,7 +1668,12 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                                     .virtual_multi_selections
                                     .contains_key(&id);
                                 if is_multi_selection {
-                                    self.select_virtual_multi_item(id, index);
+                                    self.press_virtual_multi_item(
+                                        id,
+                                        index,
+                                        now,
+                                        previous_virtual_click,
+                                    );
                                 } else {
                                     if let Some(ws) = self.engine.widget_states.get_mut(&id)
                                         && let Some(grid) = ws.as_vgrid_mut()
@@ -1785,9 +1809,17 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 };
                 self.dispatch_captured_custom_release();
                 self.end_virtual_multi_pointer_capture();
+                let virtual_activated = match self.release_virtual_multi_click() {
+                    Ok(activated) => activated,
+                    Err(error) => {
+                        self.terminate_for_error(el, error);
+                        return;
+                    }
+                };
                 if self.engine.scroll_drag.take().is_some()
                     || pointer_region_released
                     || selected_text_clicked
+                    || virtual_activated
                 {
                     self.redraw();
                 }
@@ -1802,6 +1834,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 position,
                 ..
             } => {
+                self.virtual_multi_click = None;
                 let pointer = PointerKind::Touch(finger_id);
                 let result = if state == ElementState::Pressed {
                     self.touch_drawer_press(pointer, position)
@@ -1829,6 +1862,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 kind: PointerKind::Mouse,
                 ..
             } => {
+                self.virtual_multi_click = None;
                 if self.drawer_has_pointer(PointerKind::Mouse) {
                     self.cancel_drawer_capture();
                 } else if self.engine.drawer_capture.is_some() {
@@ -1853,6 +1887,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.custom_pointer_capture = None;
             }
             WindowEvent::Focused(false) => {
+                self.virtual_multi_click = None;
                 self.cancel_drawer_capture();
                 self.mouse_down = false;
                 self.pending_selected_text_drag = None;
@@ -1869,6 +1904,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 self.custom_pointer_capture = None;
             }
             WindowEvent::MouseWheel { delta, .. } if self.engine.drawer_capture.is_none() => {
+                self.virtual_multi_click = None;
                 let (delta_x, delta_y) = wheel_deltas(delta, self.engine.scale_factor);
                 let dropdown_target = match self.refresh_dropdown_scroll_target() {
                     Ok(target) => target,
@@ -1899,6 +1935,7 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.virtual_multi_click = None;
                 if self.engine.drawer_capture.is_some()
                     && event.logical_key != Key::Named(NamedKey::Escape)
                 {
@@ -1930,6 +1967,12 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                 ) {
                     self.terminate_for_error(el, error);
                 }
+            }
+            WindowEvent::PointerButton {
+                state: ElementState::Pressed,
+                ..
+            } => {
+                self.virtual_multi_click = None;
             }
             _ => {}
         }
@@ -2015,6 +2058,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
     }
 
     pub(crate) fn release_surface(&mut self) {
+        self.virtual_multi_click = None;
         self.native_menu = None;
         self.native_menus_unavailable = false;
         self.engine.native_menu_layout = None;

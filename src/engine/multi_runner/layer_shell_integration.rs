@@ -283,6 +283,7 @@ struct PanelTest {
     stage_started: Instant,
     frames: HashSet<WindowId>,
     live_input: bool,
+    clipboard_only: bool,
     native_presses: usize,
 }
 impl ApplicationHandler for PanelTest {
@@ -400,6 +401,10 @@ impl ApplicationHandler for PanelTest {
                 None
             );
             println!("LAYER_READY {:?}", self.runtime.canonical_state.metrics);
+            if self.clipboard_only {
+                event_loop.exit();
+                return;
+            }
             self.stage = 1;
             if !self.live_input && std::env::var_os("RUTTER_LAYER_REMOVE_OUTPUT").is_none() {
                 let native = self.runtime.routes.native_for(surface).unwrap();
@@ -510,7 +515,7 @@ fn press(x: f64, y: f64, button: MouseButton) -> WindowEvent {
 }
 
 #[test]
-#[ignore = "requires an owned disposable layer-supporting compositor and private X11 clipboard display"]
+#[ignore = "requires an owned disposable compositor; the smoke test writes its clipboard"]
 fn native_layer_shell_panels_settings_and_popup_share_runner() {
     use winit::platform::wayland::EventLoopBuilderExtWayland;
     let mut builder = EventLoop::builder();
@@ -521,6 +526,16 @@ fn native_layer_shell_panels_settings_and_popup_share_runner() {
         panel_requests(),
     )
     .unwrap();
+    let clipboard_mode = std::env::var_os("RUTTER_LAYER_WAYLAND_CLIPBOARD");
+    if clipboard_mode.is_some() {
+        assert!(std::env::var_os("DISPLAY").is_none());
+        let text = "Rutter native Wayland clipboard";
+        let mut writer = arboard::Clipboard::new().expect("connect without an X11 display");
+        writer.set_text(text).expect("publish Wayland selection");
+        let mut reader = arboard::Clipboard::new().expect("connect a second clipboard handle");
+        assert_eq!(reader.get_text().expect("read Wayland selection"), text);
+        println!("LAYER_WAYLAND_CLIPBOARD_OK");
+    }
     event_loop
         .run_app(PanelTest {
             runtime,
@@ -529,6 +544,7 @@ fn native_layer_shell_panels_settings_and_popup_share_runner() {
             stage_started: Instant::now(),
             frames: HashSet::new(),
             live_input: std::env::var_os("RUTTER_LAYER_LIVE_INPUT").is_some(),
+            clipboard_only: clipboard_mode.is_some_and(|mode| mode == "only"),
             native_presses: 0,
         })
         .unwrap();

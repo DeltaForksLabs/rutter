@@ -132,7 +132,13 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.58.1.** The Drawer demo now uses an explicit `f32` for
+**Current version: 0.59.0.** Virtual lists and grids can now opt into a separate
+activation callback for double-click, Enter, and AccessKit. Try `cargo run -- vlist`.
+Exhaustive matches on `VirtualSelectionWith` must handle `MultipleWithActivation`.
+On Linux and FreeBSD, the [Wayland clipboard](docs/WAYLAND_LAYER_SHELL.md)
+can use the compositor's data-control protocol without Xwayland.
+
+**Version 0.58.1** changed the Drawer demo to use an explicit `f32` for
 its fill percentage to avoid a compiler warning without changing layout.
 
 **Version 0.58.0** added the [file tree](#file-tree), an app-controlled
@@ -1277,6 +1283,22 @@ and `interactive_carousel_view_with`; noninteractive carousel content uses
 selection callbacks receive the proposed index vector. Published rebuilds refresh
 pointer, keyboard and active drag callbacks; retained callback clones still
 represent their original context.
+
+For an explorer-style list or grid, pass
+`VirtualSelectionWith::multiple_with_activation(selected, on_change, on_activate)`
+to a `*_with_selection_with` constructor. `on_change` still receives the proposed
+set; `on_activate` receives the current source index on a completed, unmodified
+left double-click, Enter on the active item, or the collection's AccessKit
+**Activate current item** action. Dragging, missing rows, and disabled content
+do not activate. The application decides what activation does (open a file,
+enter a folder, show details, etc.). Change the collection's widget ID when
+replacing its dataset so a click cannot carry over to the next view.
+
+Existing constructors, `VirtualSelection`, and `VirtualSelectionWith::Multiple`
+keep their previous behavior. Exhaustive matches on `VirtualSelectionWith`
+must add a `MultipleWithActivation` arm. The new policy applies to the
+index-based list and grid constructors, not to keyed interactive collections.
+Try `cargo run -- vlist` to see selection and activation reported separately.
 
 **Version 0.49.0 collection source compatibility:** Exhaustive `Widget` matches must
 handle `VirtualListWith`, `VirtualListContentWith`, `VirtualGridWith`,
