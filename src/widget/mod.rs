@@ -366,6 +366,37 @@ pub enum DialogPosition {
     Bottom,
 }
 
+/// Sizing options for a context menu and all of its submenu panels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContextMenuOptions {
+    /// Maximum panel height in logical pixels, including padding. Defaults to 320.
+    ///
+    /// Nonpositive or nonfinite values use the default. Smaller positive
+    /// limits are raised to the height of one padded command row (44 px).
+    /// The available viewport or native popup bounds can still make a panel
+    /// shorter; overflowing rows remain scrollable.
+    pub max_height: f32,
+}
+
+impl Default for ContextMenuOptions {
+    fn default() -> Self {
+        Self {
+            max_height: crate::widgets::dropdown_menu::MAX_HEIGHT,
+        }
+    }
+}
+
+impl ContextMenuOptions {
+    pub(crate) fn effective_max_height(self) -> f32 {
+        if self.max_height.is_finite() && self.max_height > 0.0 {
+            self.max_height
+                .max(CONTEXT_MENU_ITEM_H + CONTEXT_MENU_PAD_Y * 2.0)
+        } else {
+            Self::default().max_height
+        }
+    }
+}
+
 /// A context-menu command, separator, or recursively owned submenu with borrowed labels.
 ///
 /// Icons and shortcut labels are presentation-only and preserve navigation paths.
@@ -1259,6 +1290,14 @@ pub enum Widget<'a, Msg> {
         id: u64,
         child: Box<Widget<'a, Msg>>,
         entries: &'a [ContextMenuEntry<'a, Msg>],
+        style: Style,
+    },
+    /// A context menu with custom sizing, built by [`Widget::context_menu_with`].
+    ContextMenuWith {
+        id: u64,
+        child: Box<Widget<'a, Msg>>,
+        entries: &'a [ContextMenuEntry<'a, Msg>],
+        options: ContextMenuOptions,
         style: Style,
     },
     DropdownMenu {
@@ -2856,6 +2895,8 @@ impl<'a, Msg> Widget<'a, Msg> {
     /// Entries and labels remain borrowed. Enabled submenus open on hover or
     /// activation; arrow navigation follows the application's layout direction.
     /// Leaf activation emits its message and dismisses the entire menu chain.
+    /// Each panel is capped at 320 logical pixels; use [`Self::context_menu_with`]
+    /// to change this limit.
     ///
     /// ```
     /// use rutter::{ContextMenuEntry, Widget};
@@ -2878,6 +2919,49 @@ impl<'a, Msg> Widget<'a, Msg> {
             child: Box::new(child),
             entries,
             style,
+        }
+    }
+
+    /// Wraps a child with a right-click menu and custom panel sizing.
+    ///
+    /// Sizing applies to both the root and submenus, not to the wrapped child.
+    /// Interaction and entry ownership match [`Self::context_menu`].
+    ///
+    /// ```
+    /// use rutter::{ContextMenuEntry, ContextMenuOptions, Widget};
+    /// use taffy::prelude::Style;
+    /// let entries = [ContextMenuEntry::item("Copy", 1_u8)];
+    /// let menu = Widget::context_menu_with(
+    ///     Widget::Spacer { style: Style::default() },
+    ///     &entries,
+    ///     ContextMenuOptions { max_height: 480.0 },
+    ///     Style::default(),
+    /// );
+    /// ```
+    pub fn context_menu_with(
+        child: Widget<'a, Msg>,
+        entries: &'a [ContextMenuEntry<'a, Msg>],
+        options: ContextMenuOptions,
+        style: Style,
+    ) -> Self {
+        Self::ContextMenuWith {
+            id: AUTO_ID,
+            child: Box::new(child),
+            entries,
+            options,
+            style,
+        }
+    }
+
+    pub(crate) fn context_menu_spec(
+        &self,
+    ) -> Option<(&'a [ContextMenuEntry<'a, Msg>], ContextMenuOptions)> {
+        match self {
+            Self::ContextMenu { entries, .. } => Some((entries, ContextMenuOptions::default())),
+            Self::ContextMenuWith {
+                entries, options, ..
+            } => Some((entries, *options)),
+            _ => None,
         }
     }
 
@@ -3579,6 +3663,7 @@ impl<'a, Msg> Widget<'a, Msg> {
             | Self::Toast { id: slot, .. }
             | Self::ToastWith { id: slot, .. }
             | Self::ContextMenu { id: slot, .. }
+            | Self::ContextMenuWith { id: slot, .. }
             | Self::DropdownMenu { id: slot, .. }
             | Self::Breadcrumb { id: slot, .. }
             | Self::Menubar { id: slot, .. }
@@ -3710,7 +3795,9 @@ impl<'a, Msg> Widget<'a, Msg> {
             Self::Toast { id, .. } | Self::ToastWith { id, .. } => {
                 (Some(*id), WidgetIdTag::Toast, "Toast")
             }
-            Self::ContextMenu { id, .. } => (Some(*id), WidgetIdTag::ContextMenu, "ContextMenu"),
+            Self::ContextMenu { id, .. } | Self::ContextMenuWith { id, .. } => {
+                (Some(*id), WidgetIdTag::ContextMenu, "ContextMenu")
+            }
             Self::DropdownMenu { id, .. } => (Some(*id), WidgetIdTag::DropdownMenu, "DropdownMenu"),
             Self::Breadcrumb { id, .. } => (Some(*id), WidgetIdTag::Breadcrumb, "Breadcrumb"),
             Self::Menubar { id, .. } => (Some(*id), WidgetIdTag::Menubar, "Menubar"),

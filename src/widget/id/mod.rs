@@ -211,7 +211,8 @@ impl WidgetIdVisitor {
             | Widget::Modal { child, .. }
             | Widget::Drawer { child, .. }
             | Widget::Dialog { child, .. }
-            | Widget::ContextMenu { child, .. } => self.visit_single(child, 0),
+            | Widget::ContextMenu { child, .. }
+            | Widget::ContextMenuWith { child, .. } => self.visit_single(child, 0),
             Widget::Popover {
                 anchor, content, ..
             } => self.visit_popover(anchor, content),

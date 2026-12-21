@@ -30,6 +30,7 @@ pub(crate) fn collect_custom_widget_ids<Message>(widget: &Widget<'_, Message>, i
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
         | Widget::Drawer {
@@ -70,6 +71,7 @@ pub(crate) fn collect_custom_widget_ids_at_path<Message>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
         | Widget::Drawer {
@@ -133,6 +135,7 @@ fn find_custom_widget_at_path<'tree, 'widget, Message>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
         | Widget::Drawer {

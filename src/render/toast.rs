@@ -299,6 +299,7 @@ fn collect<'a, Msg>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Modal {

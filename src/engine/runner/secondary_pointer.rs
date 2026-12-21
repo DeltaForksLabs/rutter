@@ -186,6 +186,7 @@ pub(super) fn has_visible_blocking_overlay<Msg>(widget: &Widget<'_, Msg>) -> boo
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::ButtonContent { child, .. } => has_visible_blocking_overlay(child),

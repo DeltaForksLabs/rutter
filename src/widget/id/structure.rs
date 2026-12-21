@@ -219,7 +219,7 @@ pub(crate) fn widget_structure_kind<Msg>(widget: &Widget<'_, Msg>) -> WidgetStru
         Widget::Dialog { visible: true, .. } => Kind::DialogVisible,
         Widget::Dialog { .. } => Kind::DialogHidden,
         Widget::Toast { .. } | Widget::ToastWith { .. } => Kind::Toast,
-        Widget::ContextMenu { .. } => Kind::ContextMenu,
+        Widget::ContextMenu { .. } | Widget::ContextMenuWith { .. } => Kind::ContextMenu,
         Widget::DropdownMenu { .. } => Kind::DropdownMenu,
         Widget::Breadcrumb { .. } => Kind::Breadcrumb,
         Widget::Menubar { .. } => Kind::Menubar,

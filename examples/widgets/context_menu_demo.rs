@@ -5,8 +5,8 @@ use arboard::Clipboard;
 use cosmic_text::FontSystem;
 use rutter::spacing;
 use rutter::{
-    AppLogic, ContextMenuEntry, RutterRunner, ShortcutEvent, ShortcutKey, ShortcutNamedKey,
-    ShortcutOutcome, Theme, Widget,
+    AppLogic, ContextMenuEntry, ContextMenuOptions, RutterRunner, ShortcutEvent, ShortcutKey,
+    ShortcutNamedKey, ShortcutOutcome, Theme, Widget,
 };
 use taffy::prelude::*;
 
@@ -16,6 +16,7 @@ use super::{
 };
 
 const CONTEXT_MENU_ID: u64 = 930;
+const MENU_OPTIONS: ContextMenuOptions = ContextMenuOptions { max_height: 480.0 };
 const COPY_ICON_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="#5086E7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/></svg>"##;
 const FOLDER_ICON_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="#5086E7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5h7l2 3h9v12H3V7Z"/></svg>"##;
 const EDIT_ICON_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="#5086E7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16 12-12 4 4L8 20H4v-4ZM13 7l4 4"/></svg>"##;
@@ -83,9 +84,10 @@ fn demo_children(state: &ContextMenuDemoState) -> Vec<Widget<'_, Msg>> {
         example_theme_selector(state.theme, Msg::ThemeChanged),
         demo_text("ContextMenu", 24.0),
         demo_text("Right-click the highlighted area to open the menu.", 14.0),
-        Widget::context_menu(
+        Widget::context_menu_with(
             context_area(&state.theme.resolve()),
             &state.entries,
+            MENU_OPTIONS,
             responsive_width(560.0, Dimension::auto()),
         )
         .with_id(CONTEXT_MENU_ID),
@@ -155,6 +157,12 @@ fn menu_entries() -> Vec<ContextMenuEntry<'static, Msg>> {
         ContextMenuEntry::item("Delete", Msg::Action("Delete"))
             .with_svg_icon(DELETE_ICON_SVG)
             .with_shortcut_label("DELETE"),
+        ContextMenuEntry::separator(),
+        ContextMenuEntry::item("Preview", Msg::Action("Preview")),
+        ContextMenuEntry::item("Details", Msg::Action("Details")),
+        ContextMenuEntry::item("Properties", Msg::Action("Properties")),
+        ContextMenuEntry::item("Refresh", Msg::Action("Refresh")),
+        ContextMenuEntry::item("Help", Msg::Action("Help")),
     ]
 }
 
@@ -241,16 +249,23 @@ mod tests {
         let children = super::super::layout::document_children(&view);
         let menu = children
             .iter()
-            .find(|child| matches!(child, Widget::ContextMenu { id, .. } if *id == CONTEXT_MENU_ID))
+            .find(|child| matches!(child, Widget::ContextMenuWith { id, .. } if *id == CONTEXT_MENU_ID))
             .expect("expected ContextMenu with a stable ID");
-        let Widget::ContextMenu { child, entries, .. } = menu else {
+        let Widget::ContextMenuWith {
+            child,
+            entries,
+            options,
+            ..
+        } = menu
+        else {
             unreachable!();
         };
         assert!(matches!(
             child.as_ref(),
             Widget::Container { color: Some(_), .. }
         ));
-        assert_eq!(entries.len(), 8);
+        assert_eq!(entries.len(), 14);
+        assert_eq!(*options, MENU_OPTIONS);
         let Widget::Column {
             children: header, ..
         } = &children[0]

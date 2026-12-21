@@ -384,7 +384,7 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
                     }
                 }
             }
-            Widget::ContextMenu { child, .. } => {
+            Widget::ContextMenu { child, .. } | Widget::ContextMenuWith { child, .. } => {
                 // A context menu has no visible trigger: ownership is independent
                 // of its retained open flag and of the child's trigger geometry.
                 self.context_menu_owners

@@ -22,7 +22,9 @@ use crate::engine::gpu::{GraphicsBackend, create_required_backend, validate_nati
 use crate::engine::run_error::RutterRunError;
 use crate::engine::validate_runtime_reconstruction;
 use crate::render::NativeMenuKind;
-use crate::render::context_menu_overlay::{collect_open_context_menus, context_surfaces};
+use crate::render::context_menu_overlay::{
+    collect_open_context_menus, context_surfaces, native_context_surfaces,
+};
 use crate::render::dropdown_menu_overlay::overlay_surfaces;
 use crate::render::select_overlay::collector::collect_open_dropdown_overlays_with_resources as collect_open_dropdown_overlays;
 use crate::widgets::dropdown_menu::{
@@ -179,13 +181,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                 "sans-serif",
                 theme.font_body,
             );
-            let surfaces = build_native_menu_surfaces(
-                context.anchor,
-                context.entries,
-                &context.state,
-                context.direction,
-                &|entries| crate::widget::estimate_context_menu_width(entries, &font),
-            );
+            let surfaces = native_context_surfaces(context, &font);
             return Ok(menu_request(
                 NativeMenuKind::Context(context.id),
                 surfaces,

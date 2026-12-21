@@ -179,6 +179,7 @@ fn contains_live_clock_child<Msg>(widget: &Widget<Msg>) -> bool {
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. } => contains_live_clock(child),
         Widget::Accordion {
@@ -257,6 +258,7 @@ fn collect_toast_runtime_updates_impl<Msg>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
@@ -336,6 +338,7 @@ fn collect_overlay_focus_scope<Msg>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. } => {
             path.push(0);
@@ -533,6 +536,7 @@ fn collect_focus_order_impl<Msg>(widget: &Widget<Msg>, out: &mut Vec<u64>, path:
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. } => {
             path.push(0);
             collect_focus_order_impl(child, out, path);
@@ -1655,6 +1659,7 @@ fn collect_interactive_virtual_children<Msg>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
         | Widget::Drawer {
@@ -1888,6 +1893,7 @@ fn append_interactive_child_focuses<Msg>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
         | Widget::Drawer {
@@ -3497,7 +3503,7 @@ impl<A: AppLogic> RutterEngine<A> {
             })
             .unwrap_or(traversal.abs);
         if !traversal.disabled
-            && let Widget::ContextMenu { entries, .. } = widget
+            && let Some((entries, _)) = widget.context_menu_spec()
         {
             insert_runtime_entry(
                 &mut runtime_caches.dropdown_menus,
@@ -4737,6 +4743,7 @@ impl<A: AppLogic> RutterEngine<A> {
             | Widget::Tooltip { child, .. }
             | Widget::TooltipWithKbd { child, .. }
             | Widget::ContextMenu { child, .. }
+            | Widget::ContextMenuWith { child, .. }
             | Widget::Modal { child, .. } => {
                 path.push(0);
                 Self::sync_runtime_metadata_impl(

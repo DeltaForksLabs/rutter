@@ -1,5 +1,31 @@
 # Development Log
 
+## [2026-12-21T11:52:33-03:00] - Prepare the Context Menu Sizing Commit - 0.60.0
+
+**Context:** Package configurable context menu height in a new release commit.
+
+**Challenge:** Synchronize release metadata without changing dependency resolution or including the ignored local issue report.
+
+**Decision:** Use a pre-1.0 minor release for the public `ContextMenuWith` variant. Existing constructors and defaults are unchanged; exhaustive matches must add the variant. Keep `.gitignore` and the local `[DONE]_` report out of the commit.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, this log, and the implementation, demo and tests recorded below.
+
+**Validation:** Locked/offline Cargo metadata resolved Rutter 0.60.0 for Linux and FreeBSD. Package formatting and Git whitespace checks passed. Tests were not rerun for the version bump, at the user's request for this commit only. Feature validation is recorded below.
+
+## [2026-12-21T11:47:45-03:00] - Configure Context Menu Panel Height - Unreleased
+
+**Context:** Let applications show long context menus without forced scrolling when there is room for all commands.
+
+**Challenge:** Overlay and native requests must size the root and its children consistently, but painting, hit tests, and scrolling must use the final available bounds.
+
+**Alternatives:** Adding a field to `Widget::ContextMenu` would simplify traversal but break existing direct construction. The separate configured variant preserves the existing constructor and variant shape; downstream exhaustive `Widget` matches need a new arm.
+
+**Decision:** Add `ContextMenuOptions` and `Widget::context_menu_with`, sharing the original menu identity and navigation. Keep the 320 logical-pixel default for context menus and dropdowns, preserve native drawable guards, and clamp scroll against viewport or configured bounds. The demo uses 480 px to display its 416 px of content.
+
+**Files Changed:** `src/widget/mod.rs`, `src/widgets/dropdown_menu/geometry.rs`, `src/render/context_menu_overlay.rs`, native menu request wiring and widget traversals, the context menu demo, README, and regression tests.
+
+**Validation:** The locked/offline `context_menu` test filter passed 74 tests (4 ignored), including the 14-row case, short-view wheel and keyboard reveal, native configure shrink, and light/dark raster coverage at 1×, 1.5×, and 2×. Locked/offline all-targets/all-features Clippy with `-D warnings`, the binary build, formatting, and whitespace checks passed. The X11 demo on isolated Weston/Xwayland showed the full 416 px native menu, including the focused and disabled rows, and the last command was activated in both themes at all three scales. Native Wayland, Ferrous Files, non-Linux systems, and screen readers were not tested.
+
 ## [2026-12-21T11:25:48-03:00] - Prepare the HiDPI Fix Commit - 0.59.1
 
 **Context:** Release the HiDPI glyph placement and sizing fix from item 73 as a patch.

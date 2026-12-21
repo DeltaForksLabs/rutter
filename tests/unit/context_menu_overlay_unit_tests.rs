@@ -34,6 +34,7 @@ fn context_menu_geometry_cpu_profile() {
     let menus = [ContextMenuOverlay {
         id: 42,
         entries: &entries,
+        options: ContextMenuOptions::default(),
         anchor: Point::new(20.0, 20.0),
         state,
         direction: LayoutDirection::Ltr,
@@ -177,6 +178,7 @@ fn context_menu_disabled_and_separator_rows_consume_without_actions() {
     let menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
+        options: ContextMenuOptions::default(),
         anchor: Point::new(20.0, 20.0),
         state: state.navigation.clone(),
         direction: LayoutDirection::Ltr,
@@ -212,6 +214,7 @@ fn context_menu_pointer_anchor_has_no_trigger_gap_and_clamps_edges_in_rtl() {
     let mut menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
+        options: ContextMenuOptions::default(),
         anchor: Point::new(400.0, 60.0),
         state: state.clone(),
         direction: LayoutDirection::Ltr,
@@ -228,6 +231,7 @@ fn context_menu_pointer_anchor_has_no_trigger_gap_and_clamps_edges_in_rtl() {
     let mut edge = ContextMenuOverlay {
         id: 42,
         entries: &entries,
+        options: ContextMenuOptions::default(),
         anchor: Point::new(795.0, 495.0),
         state,
         direction: LayoutDirection::Ltr,
@@ -259,6 +263,7 @@ fn context_menu_deeper_panel_scroll_reveals_and_hits_last_leaf() {
     let menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
+        options: ContextMenuOptions::default(),
         anchor: Point::new(40.0, 40.0),
         state,
         direction: LayoutDirection::Ltr,
@@ -295,6 +300,7 @@ fn context_menu_painter_and_geometry_accept_non_clone_messages_and_borrowed_labe
     let menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
+        options: ContextMenuOptions::default(),
         anchor: Point::new(20.0, 20.0),
         state,
         direction: LayoutDirection::Ltr,
@@ -341,6 +347,7 @@ fn context_menu_child_widths_follow_theme_font_size_at_every_level() {
     let mut menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
+        options: ContextMenuOptions::default(),
         anchor: Point::new(2500.0, 60.0),
         state,
         direction: LayoutDirection::Ltr,
@@ -422,6 +429,7 @@ fn context_menu_each_panel_allocates_independent_command_and_shortcut_maxima() {
     let mut menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
+        options: ContextMenuOptions::default(),
         anchor: Point::new(2000.0, 20.0),
         state,
         direction: LayoutDirection::Ltr,
@@ -484,6 +492,7 @@ fn context_menu_retained_fractional_font_drives_all_levels_and_live_metadata() {
         let mut menu = ContextMenuOverlay {
             id: 42,
             entries: &entries,
+            options: ContextMenuOptions::default(),
             anchor: Point::new(3000.0, 20.0),
             state: navigation.clone(),
             direction: LayoutDirection::Ltr,
@@ -543,6 +552,7 @@ fn context_menu_retained_fractional_font_drives_all_levels_and_live_metadata() {
     let menu = ContextMenuOverlay {
         id: 42,
         entries: &entries,
+        options: ContextMenuOptions::default(),
         anchor: Point::new(3000.0, 20.0),
         state: navigation.clone(),
         direction: LayoutDirection::Ltr,

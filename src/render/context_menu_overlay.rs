@@ -10,15 +10,16 @@ use skia_safe::{Contains, Font, Point, Rect};
 use super::dropdown_menu_overlay::{DropdownMenuOverlayHit, DropdownMenuScrollTarget};
 use crate::engine::widget_state::WidgetState;
 use crate::i18n::LayoutDirection;
-use crate::widget::{ContextMenuEntry, Widget};
+use crate::widget::{ContextMenuEntry, ContextMenuOptions, Widget};
 use crate::widgets::dropdown_menu::{
     DropdownMenuEntryAccess, DropdownMenuState, DropdownMenuSurface, build_context_menu_surfaces,
-    entries_at_level, point_to_entry,
+    build_native_menu_surfaces_with_max_height, entries_at_level, point_to_entry,
 };
 
 pub(crate) struct ContextMenuOverlay<'a, Msg> {
     pub(crate) id: u64,
     pub(crate) entries: &'a [ContextMenuEntry<'a, Msg>],
+    pub(crate) options: ContextMenuOptions,
     pub(crate) anchor: Point,
     pub(crate) state: DropdownMenuState,
     pub(crate) direction: LayoutDirection,
@@ -56,7 +57,7 @@ fn collect<'w, Msg>(
         direction = *local;
         widget = child;
     }
-    if let Widget::ContextMenu { entries, .. } = widget {
+    if let Some((entries, options)) = widget.context_menu_spec() {
         let id = widget.resolved_id(path).unwrap();
         if let Some(menu) = widget_states
             .get(&id)
@@ -70,6 +71,7 @@ fn collect<'w, Msg>(
             out.push(ContextMenuOverlay {
                 id,
                 entries,
+                options,
                 anchor: Point::new(menu.anchor_x, menu.anchor_y),
                 state,
                 direction,
@@ -90,6 +92,7 @@ fn collect<'w, Msg>(
         }
         Widget::Container { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
@@ -141,6 +144,21 @@ pub(crate) fn context_surfaces<Msg>(
         Rect::from_xywh(0.0, 0.0, viewport.0, viewport.1),
         menu.direction,
         font,
+        menu.options.effective_max_height(),
+    )
+}
+
+pub(crate) fn native_context_surfaces<Msg>(
+    menu: &ContextMenuOverlay<'_, Msg>,
+    font: &Font,
+) -> Vec<DropdownMenuSurface> {
+    build_native_menu_surfaces_with_max_height(
+        menu.anchor,
+        menu.entries,
+        &menu.state,
+        menu.direction,
+        &|entries| crate::widget::estimate_context_menu_width(entries, font),
+        menu.options.effective_max_height(),
     )
 }
 
@@ -195,3 +213,7 @@ pub(crate) fn context_cursor_targets<Msg>(
 #[cfg(test)]
 #[path = "../../tests/unit/context_menu_overlay_unit_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/context_menu_height_unit_tests.rs"]
+mod height_tests;

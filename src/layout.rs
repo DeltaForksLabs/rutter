@@ -283,7 +283,8 @@ impl LayoutBlueprint {
                 path.pop();
                 Self::with_children(None, style.clone(), vec![child])
             }
-            Widget::ContextMenu { child, style, .. } => {
+            Widget::ContextMenu { child, style, .. }
+            | Widget::ContextMenuWith { child, style, .. } => {
                 path.push(0);
                 let child = Self::from_widget_with_path(child, path);
                 path.pop();

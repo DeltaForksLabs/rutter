@@ -521,6 +521,7 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. } => {
             let ids = taffy.children(node_id).ok()?;
             let child_node = ids.first().copied()?;
@@ -1041,7 +1042,7 @@ fn hit_test_impl<Msg: Clone>(
             path.pop();
             result
         }
-        Widget::ContextMenu { child, .. } => {
+        Widget::ContextMenu { child, .. } | Widget::ContextMenuWith { child, .. } => {
             let ids = taffy.children(node_id).unwrap();
             if ids.is_empty() {
                 return None;
@@ -2022,6 +2023,7 @@ fn collect_input_ids_impl<Msg>(widget: &Widget<Msg>, ids: &mut Vec<u64>, path: &
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
@@ -2157,7 +2159,7 @@ fn collect_stateful_ids_impl<Msg>(
         Widget::Toast { .. } | Widget::ToastWith { .. } => {
             out.push((widget.resolved_id(path).unwrap(), "toast"))
         }
-        Widget::ContextMenu { child, .. } => {
+        Widget::ContextMenu { child, .. } | Widget::ContextMenuWith { child, .. } => {
             out.push((widget.resolved_id(path).unwrap(), "context_menu"));
             path.push(0);
             collect_stateful_ids_impl(child, out, path);
@@ -2403,6 +2405,7 @@ fn find_input_props_impl<Msg: Clone, Properties>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
@@ -2498,6 +2501,7 @@ fn find_select_callback_impl<Msg: Clone, Callback>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
@@ -2593,6 +2597,7 @@ fn find_slider_callback_impl<Msg: Clone, Callback>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
@@ -2690,6 +2695,7 @@ fn find_vlist_props_impl<Msg>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
@@ -2763,6 +2769,7 @@ fn find_toast_dismiss_msg_impl<Msg: Clone>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::TableOfContents { child, .. }
         | Widget::Accordion { child, .. }
@@ -2876,6 +2883,7 @@ fn find_input_geometry_impl<Msg>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
@@ -3076,7 +3084,7 @@ fn find_context_menu_target_impl<Msg>(
     }
 
     match widget {
-        Widget::ContextMenu { child, .. } => {
+        Widget::ContextMenu { child, .. } | Widget::ContextMenuWith { child, .. } => {
             let ids = taffy.children(node_id).ok()?;
             let menu_id = widget.resolved_id(path).unwrap();
             let mut child_result = None;
@@ -3554,6 +3562,7 @@ fn find_scroll_focus_impl<Msg>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::Accordion { child, .. }
         | Widget::Modal { child, .. }
         | Widget::Dialog { child, .. } => {
@@ -4029,7 +4038,8 @@ fn find_scrollbar_drag_hit_impl<Msg>(
         | Widget::PointerRegionWith { child, .. }
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
-        | Widget::ContextMenu { child, .. } => {
+        | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. } => {
             let ids = taffy.children(node_id).ok()?;
             if ids.is_empty() {
                 return None;

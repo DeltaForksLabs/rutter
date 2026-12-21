@@ -530,7 +530,8 @@ impl InteractiveItemEligibility<'_> {
             | Widget::Modal { child, .. }
             | Widget::Drawer { child, .. }
             | Widget::Dialog { child, .. }
-            | Widget::ContextMenu { child, .. } => {
+            | Widget::ContextMenu { child, .. }
+            | Widget::ContextMenuWith { child, .. } => {
                 path.push(0);
                 let result = self.visit(child, path);
                 path.pop();

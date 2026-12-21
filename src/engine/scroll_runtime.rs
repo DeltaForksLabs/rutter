@@ -416,7 +416,8 @@ impl GeometryPass<'_> {
             }
             Widget::Tooltip { child, .. }
             | Widget::TooltipWithKbd { child, .. }
-            | Widget::ContextMenu { child, .. } => {
+            | Widget::ContextMenu { child, .. }
+            | Widget::ContextMenuWith { child, .. } => {
                 target = self
                     .child(child, self.first(node)?, absolute, clip, visible, 0)
                     .or(target);

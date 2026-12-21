@@ -278,6 +278,7 @@ impl<'tree> PopoverHoverVisitor<'tree> {
             | Widget::Tooltip { child, .. }
             | Widget::TooltipWithKbd { child, .. }
             | Widget::ContextMenu { child, .. }
+            | Widget::ContextMenuWith { child, .. }
             | Widget::ScrollView { child, .. } => self.captures_pointer_in_first_child(child, node),
             Widget::TableOfContents { child, .. } => {
                 self.captures_pointer_in_table_of_contents(child, node)

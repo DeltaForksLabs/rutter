@@ -717,6 +717,7 @@ fn draw_popover_overlays<'w, Msg>(
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. } => {
             if let Some(child_node) = taffy
                 .children(node)
@@ -1441,7 +1442,7 @@ fn draw_widgets_impl<'w, Msg>(
             }
             path.pop();
         }
-        Widget::ContextMenu { child, .. } => {
+        Widget::ContextMenu { child, .. } | Widget::ContextMenuWith { child, .. } => {
             let ids = taffy.children(node).unwrap();
             if !ids.is_empty() {
                 path.push(0);

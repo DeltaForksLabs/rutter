@@ -32,6 +32,7 @@ pub(crate) struct DropdownMenuSurface {
 struct SubmenuGeometry<'a, Entry> {
     viewport: Rect,
     direction: LayoutDirection,
+    max_height: f32,
     estimate_width: &'a dyn Fn(&[Entry]) -> f32,
 }
 
@@ -163,9 +164,7 @@ fn effective_width(requested: f32, viewport: Rect) -> f32 {
 }
 
 fn effective_height(requested: f32, viewport: Rect) -> f32 {
-    finite_nonnegative(requested)
-        .min(MAX_HEIGHT)
-        .min(available_extent(viewport.height()))
+    finite_nonnegative(requested).min(available_extent(viewport.height()))
 }
 
 fn available_extent(viewport_extent: f32) -> f32 {
@@ -259,6 +258,7 @@ pub(crate) fn build_open_menu_surfaces<Entry: DropdownMenuEntryAccess>(
         &SubmenuGeometry {
             viewport,
             direction,
+            max_height: MAX_HEIGHT,
             estimate_width: &estimate_level_width::<Entry>,
         },
     )
@@ -272,7 +272,7 @@ fn build_root_surface<Entry: DropdownMenuEntryAccess>(
     direction: LayoutDirection,
 ) -> DropdownMenuSurface {
     let content_height = estimate_content_height(entries);
-    let height = effective_height(content_height, viewport);
+    let height = effective_height(content_height.min(MAX_HEIGHT), viewport);
     let rect = place_root_surface(
         anchor,
         estimate_level_width(entries),
@@ -316,6 +316,7 @@ pub(crate) fn build_context_menu_surfaces<Msg>(
     viewport: Rect,
     direction: LayoutDirection,
     font: &Font,
+    max_height: f32,
 ) -> Vec<DropdownMenuSurface> {
     if !state.is_open() {
         return Vec::new();
@@ -325,7 +326,7 @@ pub(crate) fn build_context_menu_surfaces<Msg>(
     };
     let width = effective_width(estimate_width(entries), viewport);
     let content_height = estimate_content_height(entries);
-    let height = effective_height(content_height, viewport);
+    let height = effective_height(content_height.min(max_height), viewport);
     let x = match direction {
         LayoutDirection::Ltr => anchor.x,
         LayoutDirection::Rtl => anchor.x - width,
@@ -344,19 +345,38 @@ pub(crate) fn build_context_menu_surfaces<Msg>(
         &SubmenuGeometry {
             viewport,
             direction,
+            max_height,
             estimate_width: &estimate_width,
         },
     )
 }
 
-/// Native sizing uses a finite policy area, not the parent's drawable extent.
-/// The area is local to the opening point; output constraints belong to Winit.
 pub(crate) fn build_native_menu_surfaces<Entry: DropdownMenuEntryAccess>(
     origin: Point,
     entries: &[Entry],
     state: &DropdownMenuState,
     direction: LayoutDirection,
     estimate_width: &dyn Fn(&[Entry]) -> f32,
+) -> Vec<DropdownMenuSurface> {
+    build_native_menu_surfaces_with_max_height(
+        origin,
+        entries,
+        state,
+        direction,
+        estimate_width,
+        MAX_HEIGHT,
+    )
+}
+
+/// Native sizing uses a finite policy area, not the parent's drawable extent.
+/// The area is local to the opening point; output constraints belong to Winit.
+pub(crate) fn build_native_menu_surfaces_with_max_height<Entry: DropdownMenuEntryAccess>(
+    origin: Point,
+    entries: &[Entry],
+    state: &DropdownMenuState,
+    direction: LayoutDirection,
+    estimate_width: &dyn Fn(&[Entry]) -> f32,
+    max_height: f32,
 ) -> Vec<DropdownMenuSurface> {
     if !state.is_open() {
         return Vec::new();
@@ -376,12 +396,12 @@ pub(crate) fn build_native_menu_surfaces<Entry: DropdownMenuEntryAccess>(
         left - VIEWPORT_MARGIN,
         origin.y - VIEWPORT_MARGIN,
         WIDTH + VIEWPORT_MARGIN * 2.0,
-        HEIGHT + VIEWPORT_MARGIN * 2.0,
+        HEIGHT.max(max_height) + VIEWPORT_MARGIN * 2.0,
     );
     let content_height = estimate_content_height(entries);
     let root = build_surface(
         Vec::new(),
-        Rect::from_xywh(x, origin.y, width, content_height.min(MAX_HEIGHT)),
+        Rect::from_xywh(x, origin.y, width, content_height.min(max_height)),
         content_height,
         entries,
         state,
@@ -393,6 +413,7 @@ pub(crate) fn build_native_menu_surfaces<Entry: DropdownMenuEntryAccess>(
         &SubmenuGeometry {
             viewport,
             direction,
+            max_height,
             estimate_width,
         },
     )
@@ -548,12 +569,11 @@ fn build_child_surface<Entry: DropdownMenuEntryAccess>(
     let child_path = appended_path(level_path, submenu_index);
     let child_direction = submenu_chain_direction(surfaces, geometry.direction);
     let content_height = estimate_content_height(child_entries);
-    let height = effective_height(content_height, geometry.viewport);
     let rect = place_submenu_surface(
         surfaces.last()?.rect,
         parent_row,
         (geometry.estimate_width)(child_entries),
-        height,
+        content_height.min(geometry.max_height),
         geometry.viewport,
         child_direction,
     );

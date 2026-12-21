@@ -282,7 +282,8 @@ fn find_nested_heading_offset<Msg>(
         | Widget::ButtonContent { child, .. }
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
-        | Widget::ContextMenu { child, .. } => {
+        | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. } => {
             find_single_heading_offset(child, taffy, node, offset_y, entry_index, visited_entries)
         }
         Widget::Accordion {
@@ -391,7 +392,8 @@ fn collect_nested_entries<Msg>(widget: &Widget<'_, Msg>, entries: &mut Vec<Table
         | Widget::ButtonContent { child, .. }
         | Widget::Tooltip { child, .. }
         | Widget::TooltipWithKbd { child, .. }
-        | Widget::ContextMenu { child, .. } => collect_entries_impl(child, entries),
+        | Widget::ContextMenu { child, .. }
+        | Widget::ContextMenuWith { child, .. } => collect_entries_impl(child, entries),
         Widget::Accordion {
             expanded: true,
             child,

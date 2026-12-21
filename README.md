@@ -132,7 +132,12 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.59.1.** Fixed overlapping HiDPI text in inputs and
+**Current version: 0.60.0.** [Context menus](#contextmenu-widget-example) can
+set a maximum height for the root panel and its submenus, in both overlay and
+native presentation. The default remains 320 logical pixels. Exhaustive
+matches on `Widget` must handle `Widget::ContextMenuWith`.
+
+**Version 0.59.1** fixed overlapping HiDPI text in inputs and
 misplaced wrapped messages in dialogs. The renderer preserves logical glyph
 sizes and positions at fractional and high display scales.
 
@@ -544,6 +549,13 @@ Once the menu is open, Up/Down and Home/End navigate the current panel, Enter/Sp
 
 Build nested entries with `ContextMenuEntry::submenu(label, Vec<ContextMenuEntry>)` or `disabled_submenu`. The existing `Widget::context_menu(child, &entries, style)` constructor still borrows its entry slice, so retain entries in application state as the example does.
 
+The default maximum is 320 logical pixels per panel. For a longer menu,
+use `Widget::context_menu_with(child, &entries, ContextMenuOptions { max_height: 480.0 }, style)`
+as the example does. The limit applies to the root and every submenu in both
+overlay and native presentation, independently of the wrapped child's style.
+The menu can move to fit; viewport and native popup constraints can reduce its
+height further. Overflowing panels scroll independently.
+
 The example builds its Copy row with presentation-only builders:
 
 ```rust
@@ -556,7 +568,7 @@ ContextMenuEntry::item("Copy", Msg::Action("Copy"))
 
 Shortcut labels **do not register or parse bindings**. Applications define bindings through `AppLogic::shortcut`. The example maps CTRL+C, CTRL+O, F2 and Delete to the same status-only messages as Copy, Open, Rename and Delete. CTRL+V remains unbound because Paste is disabled. These are surface-local shortcuts, not desktop-wide hotkeys. SVG/shortcut metadata does not affect typeahead, submenu paths or command identity.
 
-**Source compatibility:** `ContextMenuEntry` includes new `Submenu` and `Decorated` variants, and `ContextMenuOverlayHit` includes `Submenu`; downstream exhaustive matches must handle them. Existing constructors and original variant field shapes remain unchanged. Use `label()`, `action_message()`, `submenu_entries()` and `is_disabled()` to inspect decorated entries semantically instead of matching only `Item`/`Submenu`. `ContextMenuState` gains `navigation`; use `..Default::default()` or initialize it when constructing the state explicitly. No configuration or stored-data migration is required.
+**Source compatibility:** `ContextMenuEntry` includes `Submenu` and `Decorated`, `ContextMenuOverlayHit` includes `Submenu`, and `Widget` includes `ContextMenuWith`; downstream exhaustive matches must handle these variants. Existing constructors and original variant field shapes remain unchanged. Use `label()`, `action_message()`, `submenu_entries()` and `is_disabled()` to inspect decorated entries semantically instead of matching only `Item`/`Submenu`. `ContextMenuState` gains `navigation`; use `..Default::default()` or initialize it when constructing the state explicitly. No configuration or stored-data migration is required.
 
 ## Widget Design and Layout
 

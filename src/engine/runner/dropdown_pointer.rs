@@ -491,6 +491,7 @@ mod tests {
         let menus = [crate::render::context_menu_overlay::ContextMenuOverlay {
             id: 42,
             entries: &entries,
+            options: crate::ContextMenuOptions::default(),
             anchor: skia_safe::Point::new(20.0, 20.0),
             state,
             direction: crate::i18n::LayoutDirection::Ltr,
