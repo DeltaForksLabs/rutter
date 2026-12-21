@@ -1,5 +1,29 @@
 # Development Log
 
+## [2026-12-21T11:25:48-03:00] - Prepare the HiDPI Fix Commit - 0.59.1
+
+**Context:** Release the HiDPI glyph placement and sizing fix from item 73 as a patch.
+
+**Challenge:** Synchronize version metadata without changing the dependency graph or including ignored local reports.
+
+**Decision:** Bump the patch version because the renderer correction preserves the public API and input behavior. Keep `.gitignore` and the local issue report out of the commit.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, this log, and the rendering fix and regression tests recorded below.
+
+**Validation:** Locked/offline Cargo metadata, package formatting, and staged whitespace checks passed. At the user's request, tests were not rerun for this commit only; pre-bump validation is recorded below.
+
+## [2026-12-21T11:07:31-03:00] - Correct HiDPI Glyph Placement and Size (73) - Unreleased
+
+**Context:** Fix the local report of overlapping editor glyphs and dialog text drawn outside its card at fractional and high display scales.
+
+**Challenge:** Cosmic-text expects a device-pixel offset and Swash returns a device-sized bitmap, while the canvas and caret, selection, and dialog geometry use logical pixels.
+
+**Decision:** Scale the origin and each baseline before rasterization, then draw all glyph formats through the same logical destination rectangle. Preserve existing color and mask behavior and leave text measurement, editing, and hit testing unchanged. Construct the Skia image from owned, length-checked pixel data rather than uploading to a raw bitmap pointer.
+
+**Files Changed:** `src/render/pipeline.rs`, `src/render/hidpi_text_tests.rs`, `src/render/mod.rs`, and the local HiDPI issue status.
+
+**Validation:** The two new rendering regressions failed on the original painter and passed after the fix. `cargo +stable test -p rutter --lib --all-features --locked --offline hidpi_ -- --test-threads=1` passed all three HiDPI tests; the `render::` filter passed 230 tests (4 ignored), and `input_state_integration_tests` passed 29. Package formatting, locked/offline all-targets/all-features Clippy with `-D warnings`, the binary build, and whitespace checks passed. Isolated Weston/Xwayland screenshots verified typed text, wrapped messages, and the delete confirmation at 1×, 1.5×, and 2× in both themes. No unfiltered suite, Ferrous Files, native Wayland, or non-Linux run was performed.
+
 ## [2026-12-21T01:50:41-03:00] - Prepare Wayland Clipboard and Virtual Activation Commit - 0.59.0
 
 **Context:** Version and commit the native Wayland clipboard fix (71) and opt-in virtual collection activation (72) in Rutter.

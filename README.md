@@ -132,7 +132,11 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.59.0.** Virtual lists and grids can now opt into a separate
+**Current version: 0.59.1.** Fixed overlapping HiDPI text in inputs and
+misplaced wrapped messages in dialogs. The renderer preserves logical glyph
+sizes and positions at fractional and high display scales.
+
+**Version 0.59.0** lets virtual lists and grids opt into a separate
 activation callback for double-click, Enter, and AccessKit. Try `cargo run -- vlist`.
 Exhaustive matches on `VirtualSelectionWith` must handle `MultipleWithActivation`.
 On Linux and FreeBSD, the [Wayland clipboard](docs/WAYLAND_LAYER_SHELL.md)

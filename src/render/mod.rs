@@ -84,6 +84,8 @@ mod font_resource_tests;
 #[cfg(test)]
 mod grid_section_tests;
 #[cfg(test)]
+mod hidpi_text_tests;
+#[cfg(test)]
 mod virtual_resource_tests;
 
 #[cfg(test)]

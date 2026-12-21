@@ -1,208 +1,146 @@
 // Copyright (c) DeltaForks Labs
 // Licensed under the MIT License OR Apache 2.0.
 
-// ============================================================
-// Rutter Framework — render/pipeline.rs
-//
-// Pipeline unificado de texto:
-//   cosmic-text (shaping/layout) → SwashCache (rasterização)
-//   → Skia (blit para o canvas)
-//
-// Suporta:
-//   • Glyphs de máscara (texto normal) com cor aplicada
-//   • Glyphs coloridos (emoji, color fonts)
-//   • Subpixel rendering (SwashContent::SubpixelMask)
-// ============================================================
+//! Paints cosmic-text layout runs from device-resolution Swash glyph bitmaps.
 
-use cosmic_text::{Color as CosmicColor, FontSystem, LayoutRun, SwashCache, SwashContent};
-use skia_safe::Color as SkiaColor;
-use skia_safe::{AlphaType, Bitmap, ColorType, ImageInfo, Paint, Point, canvas::Canvas};
+use cosmic_text::{FontSystem, LayoutRun, SwashCache, SwashContent, SwashImage};
+use skia_safe::{AlphaType, Canvas, Color, ColorType, Data, ImageInfo, Paint, Point, Rect, images};
 
-/// Renderiza todas as runs de layout de um buffer cosmic-text
-/// diretamente no canvas Skia, usando SwashCache para rasterização.
+/// Paints shaped runs at a logical `origin` on a canvas already scaled by `scale`.
 ///
-/// `origin`: posição top-left do texto em coordenadas locais do canvas.
-/// `color`:  cor do texto (ignorada para glyphs coloridos/emoji).
-/// `scale`:  fator DPI (1.0 em telas normais, 2.0 em retina).
+/// Swash rasterizes at device resolution. Mask glyphs use `color`; color glyphs
+/// retain their intrinsic colors.
 pub fn render_text_runs<'a>(
     canvas: &Canvas,
     runs: impl Iterator<Item = LayoutRun<'a>>,
     origin: Point,
-    color: SkiaColor,
+    color: Color,
     fs: &mut FontSystem,
     swash: &mut SwashCache,
     scale: f32,
 ) {
-    // Converter cor Skia → cor cosmic-text (para glyph image)
-    let cosmic_color = CosmicColor::rgb(color.r(), color.g(), color.b());
-    let _ = cosmic_color; // usado abaixo indiretamente
-
-    let mut paint = Paint::default();
-    paint.set_anti_alias(true);
+    let mut color_paint = Paint::default();
+    color_paint.set_anti_alias(true);
+    let mut mask_paint = color_paint.clone();
+    mask_paint.set_color(color);
 
     for run in runs {
-        let run_origin = (origin.x, origin.y + run.line_y);
-        for glyph in run.glyphs.iter() {
-            // Posição física (leva scale em conta)
-            let physical = glyph.physical(run_origin, scale);
-
-            // Rasterizar glyph via SwashCache
-            let image = swash.get_image(fs, physical.cache_key);
-            let image = match image {
-                Some(img) => img,
-                None => continue,
-            };
-
-            if image.placement.width == 0 || image.placement.height == 0 {
-                continue;
-            }
-
-            let dst_x = (physical.x + image.placement.left) as f32 / scale;
-            let dst_y = (physical.y - image.placement.top) as f32 / scale;
-            let w = image.placement.width as i32;
-            let h = image.placement.height as i32;
-
-            match image.content {
-                // ── Máscara alfa (texto normal) ───────────────
-                SwashContent::Mask => {
-                    // Criar bitmap A8 a partir dos dados de máscara
-                    let mut bmp = Bitmap::new();
-                    let info = ImageInfo::new_a8((w, h));
-                    if bmp.set_info(&info, None) {
-                        bmp.alloc_pixels();
-                        let pixels = bmp.pixels();
-                        if !pixels.is_null() {
-                            let len = (w * h) as usize;
-                            let src = &image.data[..len.min(image.data.len())];
-                            unsafe {
-                                std::ptr::copy_nonoverlapping(
-                                    src.as_ptr(),
-                                    pixels as *mut u8,
-                                    src.len(),
-                                );
-                            }
-
-                            // Aplicar cor com color filter
-                            let mut p2 = paint.clone();
-                            p2.set_color(color);
-                            p2.set_anti_alias(true);
-
-                            if let Some(img) = skia_safe::images::raster_from_bitmap(&bmp) {
-                                // Usar a máscara como alpha e colorir com paint
-                                canvas.draw_image(&img, (dst_x, dst_y), Some(&p2));
-                            }
-                        }
-                    }
-                }
-
-                // ── Glyphs coloridos (emoji, color fonts) ─────
-                SwashContent::Color => {
-                    // Dados RGBA
-                    let mut bmp = Bitmap::new();
-                    let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Premul, None);
-                    if bmp.set_info(&info, None) {
-                        bmp.alloc_pixels();
-                        let pixels = bmp.pixels();
-                        if !pixels.is_null() {
-                            let len = (w * h * 4) as usize;
-                            let src = &image.data[..len.min(image.data.len())];
-                            unsafe {
-                                std::ptr::copy_nonoverlapping(
-                                    src.as_ptr(),
-                                    pixels as *mut u8,
-                                    src.len(),
-                                );
-                            }
-                            if let Some(img) = skia_safe::images::raster_from_bitmap(&bmp) {
-                                canvas.draw_image(&img, (dst_x, dst_y), Some(&paint));
-                            }
-                        }
-                    }
-                }
-
-                // ── Subpixel (RGB striped) ────────────────────
-                SwashContent::SubpixelMask => {
-                    // Fallback: trata como máscara simples
-                    // (subpixel rendering completo requer gamma correction)
-                    let coverage_len = (w * h) as usize;
-                    let mut bmp = Bitmap::new();
-                    let info = ImageInfo::new_a8((w, h));
-                    if bmp.set_info(&info, None) {
-                        bmp.alloc_pixels();
-                        let pixels = bmp.pixels();
-                        if !pixels.is_null() {
-                            let src = &image.data[..coverage_len.min(image.data.len())];
-                            unsafe {
-                                std::ptr::copy_nonoverlapping(
-                                    src.as_ptr(),
-                                    pixels as *mut u8,
-                                    src.len(),
-                                );
-                            }
-                            let mut p2 = paint.clone();
-                            p2.set_color(color);
-                            if let Some(img) = skia_safe::images::raster_from_bitmap(&bmp) {
-                                canvas.draw_image(&img, (dst_x, dst_y), Some(&p2));
-                            }
-                        }
-                    }
-                }
+        // cosmic-text scales the glyph-local coordinates but expects its
+        // offset to be physical already, including the line baseline.
+        let offset = (origin.x * scale, (origin.y + run.line_y) * scale);
+        for glyph in run.glyphs {
+            let physical = glyph.physical(offset, scale);
+            if let Some(image) = swash.get_image(fs, physical.cache_key) {
+                draw_glyph(
+                    canvas,
+                    image,
+                    (physical.x, physical.y),
+                    scale,
+                    &mask_paint,
+                    &color_paint,
+                );
             }
         }
     }
 }
 
-// ── Testes unitários ─────────────────────────────────────────
+fn draw_glyph(
+    canvas: &Canvas,
+    image: &SwashImage,
+    baseline: (i32, i32),
+    scale: f32,
+    mask_paint: &Paint,
+    color_paint: &Paint,
+) {
+    let placement = image.placement;
+    if placement.width == 0 || placement.height == 0 {
+        return;
+    }
+    let size = (placement.width as i32, placement.height as i32);
+    let (info, paint) = match image.content {
+        SwashContent::Color => (
+            ImageInfo::new(size, ColorType::RGBA8888, AlphaType::Premul, None),
+            color_paint,
+        ),
+        // Swash is configured for alpha; retain the existing alpha-only fallback
+        // for subpixel bitmaps rather than blending RGB coverage as color.
+        SwashContent::Mask | SwashContent::SubpixelMask => (ImageInfo::new_a8(size), mask_paint),
+    };
+    let Some(bytes) = image.data.get(..info.compute_min_byte_size()) else {
+        return;
+    };
+    let Some(bitmap) = images::raster_from_data(&info, Data::new_copy(bytes), info.min_row_bytes())
+    else {
+        return;
+    };
+
+    // The canvas maps logical pixels to device pixels. Convert both the
+    // destination origin and extent, otherwise the glyph gets scaled twice.
+    let destination = Rect::from_xywh(
+        (baseline.0 + placement.left) as f32 / scale,
+        (baseline.1 - placement.top) as f32 / scale,
+        placement.width as f32 / scale,
+        placement.height as f32 / scale,
+    );
+    canvas.draw_image_rect(&bitmap, None, destination, paint);
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Verifica que a conversão de coordenadas DPI funciona
-    /// corretamente para scale 1.0 e 2.0.
-    #[test]
-    fn physical_position_scale_1() {
-        let scale = 1.0_f32;
-        let px_x = 100.0_f32;
-        let dst_x = px_x / scale;
-        assert!((dst_x - 100.0).abs() < f32::EPSILON);
-    }
+    use skia_safe::surfaces;
 
     #[test]
-    fn physical_position_scale_2() {
-        let scale = 2.0_f32;
-        let px_x = 200.0_f32;
-        let dst_x = px_x / scale;
-        assert!((dst_x - 100.0).abs() < f32::EPSILON);
-    }
+    fn hidpi_glyph_bitmaps_keep_logical_size_and_color_for_every_content_type() {
+        let mut mask_paint = Paint::default();
+        mask_paint.set_color(Color::BLUE);
+        let color_paint = Paint::default();
 
-    #[test]
-    fn color_channels_preserved() {
-        let c = SkiaColor::from_rgb(0x4b, 0x9e, 0xf5);
-        assert_eq!(c.r(), 0x4b);
-        assert_eq!(c.g(), 0x9e);
-        assert_eq!(c.b(), 0xf5);
-    }
-
-    #[test]
-    fn bitmap_a8_size_matches_glyph() {
-        let w = 8_i32;
-        let h = 12_i32;
-        let mut bmp = Bitmap::new();
-        let info = ImageInfo::new_a8((w, h));
-        assert!(bmp.set_info(&info, None));
-        bmp.alloc_pixels();
-        assert_eq!(bmp.width(), w);
-        assert_eq!(bmp.height(), h);
-    }
-
-    #[test]
-    fn empty_glyph_data_skipped_gracefully() {
-        // Simula data vazio — não deve panic
-        let w = 0_i32;
-        let h = 0_i32;
-        let bmp = Bitmap::new();
-        assert_eq!(bmp.width(), w);
-        assert_eq!(bmp.height(), h);
+        for scale in [1.0, 1.5, 2.0] {
+            let device = |logical: f32| (logical * scale) as i32;
+            let (width, height) = (device(8.0), device(6.0));
+            for content in [
+                SwashContent::Mask,
+                SwashContent::Color,
+                SwashContent::SubpixelMask,
+            ] {
+                let mut glyph = SwashImage::new();
+                glyph.placement.width = width as u32;
+                glyph.placement.height = height as u32;
+                glyph.placement.left = -device(2.0);
+                glyph.placement.top = device(4.0);
+                glyph.content = content;
+                let (bytes, expected) = match content {
+                    SwashContent::Mask => (&[255][..], Color::BLUE),
+                    SwashContent::Color => (&[255, 0, 0, 255][..], Color::RED),
+                    SwashContent::SubpixelMask => (&[255; 4][..], Color::BLUE),
+                };
+                glyph.data = bytes.repeat((width * height) as usize);
+                let mut surface =
+                    surfaces::raster_n32_premul((device(52.0), device(48.0))).unwrap();
+                surface.canvas().clear(Color::TRANSPARENT);
+                surface.canvas().scale((scale, scale));
+                draw_glyph(
+                    surface.canvas(),
+                    &glyph,
+                    (device(20.0), device(24.0)),
+                    scale,
+                    &mask_paint,
+                    &color_paint,
+                );
+                let pixels = surface.peek_pixels().unwrap();
+                for y in 0..pixels.height() {
+                    for x in 0..pixels.width() {
+                        let inside = (device(18.0)..device(26.0)).contains(&x)
+                            && (device(20.0)..device(26.0)).contains(&y);
+                        assert_eq!(
+                            pixels.get_color((x, y)),
+                            if inside { expected } else { Color::TRANSPARENT },
+                            "{content:?} at {scale}x: physical pixel ({x}, {y})",
+                        );
+                    }
+                }
+            }
+        }
     }
 }
