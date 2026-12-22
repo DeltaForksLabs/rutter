@@ -13,14 +13,15 @@ use taffy::prelude::{NodeId, TaffyTree};
 use crate::app::{ContextMenuTarget, ContextMenuVirtualItem};
 use crate::engine::widget_state::{VirtualGridState, WidgetState, virtual_grid_row_count};
 use crate::i18n::LayoutDirection;
+use crate::layout::overlay_card::{CardViewport, DialogCard, modal_scroll_id, modal_viewport};
 use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
 use crate::render::RichTextResources;
 use crate::render::counter::{CounterSegment, counter_segment_at};
 use crate::render::{node_layout_direction, slider_track};
 use crate::widget::drawer::{DrawerPanel, handle_rect};
 use crate::widget::{
-    DialogAction, DialogPosition, POPOVER_GAP, POPOVER_VIEWPORT_MARGIN, Widget,
-    pop_interactive_virtual_item_path, push_interactive_virtual_item_path,
+    DialogAction, POPOVER_GAP, POPOVER_VIEWPORT_MARGIN, Widget, pop_interactive_virtual_item_path,
+    push_interactive_virtual_item_path,
 };
 use crate::widgets::carousel::geometry::carousel_item_frames;
 use crate::widgets::tab_bar::{
@@ -34,11 +35,6 @@ use crate::widgets::table_of_contents::{entry_offset_y, entry_rects, layout_node
 use winit::dpi::PhysicalSize;
 
 const ACCORDION_HEADER_H: f32 = 44.0;
-const MODAL_MAX_CARD_W: f32 = 480.0;
-const MODAL_MIN_CARD_H: f32 = 200.0;
-const DIALOG_CARD_W: f32 = 400.0;
-const DIALOG_CARD_H: f32 = 200.0;
-const DIALOG_VIEWPORT_MARGIN: f32 = 32.0;
 
 pub enum HitResult<Msg> {
     Message {
@@ -214,46 +210,6 @@ pub(crate) fn popover_rect(
         POPOVER_VIEWPORT_MARGIN,
         (viewport_size.1 - height - POPOVER_VIEWPORT_MARGIN).max(POPOVER_VIEWPORT_MARGIN),
     );
-    SkiaRect::from_xywh(x, y, width, height)
-}
-
-pub(crate) fn dialog_card_rect(position: DialogPosition, viewport_size: (f32, f32)) -> SkiaRect {
-    let width = DIALOG_CARD_W
-        .min((viewport_size.0 - DIALOG_VIEWPORT_MARGIN * 2.0).max(1.0))
-        .max(1.0);
-    let height = DIALOG_CARD_H
-        .min((viewport_size.1 - DIALOG_VIEWPORT_MARGIN * 2.0).max(1.0))
-        .max(1.0);
-    let max_x = (viewport_size.0 - width - DIALOG_VIEWPORT_MARGIN)
-        .max(DIALOG_VIEWPORT_MARGIN.min(viewport_size.0));
-    let x =
-        ((viewport_size.0 - width) / 2.0).clamp(DIALOG_VIEWPORT_MARGIN.min(viewport_size.0), max_x);
-    let y = match position {
-        DialogPosition::Top => DIALOG_VIEWPORT_MARGIN,
-        DialogPosition::Center => (viewport_size.1 - height) / 2.0,
-        DialogPosition::Bottom => viewport_size.1 - height - DIALOG_VIEWPORT_MARGIN,
-    }
-    .clamp(
-        DIALOG_VIEWPORT_MARGIN.min(viewport_size.1),
-        (viewport_size.1 - height - DIALOG_VIEWPORT_MARGIN)
-            .max(DIALOG_VIEWPORT_MARGIN.min(viewport_size.1)),
-    );
-    SkiaRect::from_xywh(x, y, width, height)
-}
-
-pub(crate) fn modal_card_rect(content_height: f32, viewport_size: (f32, f32)) -> SkiaRect {
-    let requested_width = viewport_size.0 * 0.85;
-    let width = if requested_width.is_nan() {
-        // Preserve the previous min/max fallback for malformed viewport widths.
-        MODAL_MAX_CARD_W
-    } else {
-        requested_width.clamp(1.0, MODAL_MAX_CARD_W)
-    };
-    let height = content_height
-        .max(MODAL_MIN_CARD_H)
-        .min((viewport_size.1 * 0.9).max(1.0));
-    let x = (viewport_size.0 - width) / 2.0;
-    let y = (viewport_size.1 - height) / 2.0;
     SkiaRect::from_xywh(x, y, width, height)
 }
 
@@ -613,19 +569,19 @@ fn hit_test_popover_overlay_impl<Msg: Clone>(
             path.pop();
             hit
         }
-        Widget::Modal { visible, child, .. } | Widget::Dialog { visible, child, .. } => {
+        Widget::Modal { visible, child, .. } => {
             if !visible {
                 return None;
             }
-            let ids = taffy.children(node_id).ok()?;
-            let child_node = ids.first().copied()?;
+            let panel = modal_viewport(taffy, node_id, abs_pos)?;
+            let scroll = panel.scroll(widget_states, modal_scroll_id(widget.resolved_id(path)?));
             path.push(0);
             let hit = hit_test_popover_overlay_impl(
                 child,
                 taffy,
-                child_node,
+                panel.document,
                 mouse,
-                abs_pos,
+                panel.document_origin(scroll.offset_y),
                 viewport_size,
                 widget_states,
                 path,
@@ -1179,35 +1135,23 @@ fn hit_test_impl<Msg: Clone>(
             if !visible {
                 return None;
             }
-            let ids = taffy.children(node_id).unwrap();
-            let child_layout = taffy.layout(ids[0]).unwrap();
-            let card = modal_card_rect(
-                child_layout.size.height,
-                (layout.size.width, layout.size.height),
-            );
-            let abs_card = SkiaRect::from_xywh(
-                abs_pos.x + card.left,
-                abs_pos.y + card.top,
-                card.width(),
-                card.height(),
-            );
-            path.push(0);
-            let child_hit = hit_test_impl(
-                child,
-                taffy,
-                ids[0],
-                mouse,
-                Point::new(abs_card.left, abs_card.top),
-                widget_states,
-                path,
-                resources,
-            );
-            path.pop();
-            if child_hit.is_some() {
+            let panel = modal_viewport(taffy, node_id, abs_pos)?;
+            if panel.rect.contains(mouse) {
+                let scroll =
+                    panel.scroll(widget_states, modal_scroll_id(widget.resolved_id(path)?));
+                path.push(0);
+                let child_hit = hit_test_impl(
+                    child,
+                    taffy,
+                    panel.document,
+                    mouse,
+                    panel.document_origin(scroll.offset_y),
+                    widget_states,
+                    path,
+                    resources,
+                );
+                path.pop();
                 return child_hit;
-            }
-            if abs_card.contains(mouse) {
-                return None;
             }
             if let Some(msg) = on_dismiss.clone() {
                 Some(HitResult::Message {
@@ -1223,48 +1167,24 @@ fn hit_test_impl<Msg: Clone>(
             on_confirm,
             on_cancel,
             on_dismiss,
-            position,
             ..
         } => {
             if !visible {
                 return None;
             }
-            let card = dialog_card_rect(*position, (layout.size.width, layout.size.height));
-            let cancel_w = 100.0;
-            let confirm_w = 100.0;
-            let btn_h = 36.0;
-            let cancel_rect = SkiaRect::from_xywh(
-                abs_pos.x + card.right - 24.0 - confirm_w - 12.0 - cancel_w,
-                abs_pos.y + card.bottom - 24.0 - btn_h,
-                cancel_w,
-                btn_h,
-            );
-            let confirm_rect = SkiaRect::from_xywh(
-                abs_pos.x + card.right - 24.0 - confirm_w,
-                abs_pos.y + card.bottom - 24.0 - btn_h,
-                confirm_w,
-                btn_h,
-            );
-
-            if confirm_rect.contains(mouse) {
-                return Some(HitResult::Message {
-                    focus_id: widget.dialog_action_focus_id(path, DialogAction::Confirm),
-                    msg: on_confirm.clone(),
-                });
+            let card = DialogCard::get(taffy, node_id, abs_pos)?;
+            for (action, msg) in [
+                (DialogAction::Confirm, on_confirm),
+                (DialogAction::Cancel, on_cancel),
+            ] {
+                if card.action(action).contains(mouse) {
+                    return Some(HitResult::Message {
+                        focus_id: widget.dialog_action_focus_id(path, action),
+                        msg: msg.clone(),
+                    });
+                }
             }
-            if cancel_rect.contains(mouse) {
-                return Some(HitResult::Message {
-                    focus_id: widget.dialog_action_focus_id(path, DialogAction::Cancel),
-                    msg: on_cancel.clone(),
-                });
-            }
-            let abs_card = SkiaRect::from_xywh(
-                abs_pos.x + card.left,
-                abs_pos.y + card.top,
-                card.width(),
-                card.height(),
-            );
-            if abs_card.contains(mouse) {
+            if card.rect.contains(mouse) {
                 return None;
             }
             if let Some(msg) = on_dismiss.clone() {
@@ -1604,7 +1524,7 @@ fn hit_test_impl<Msg: Clone>(
                     return Some(r);
                 }
                 if matches!(
-                    child,
+                    child.without_direction_provider(),
                     Widget::Modal { visible: true, .. } | Widget::Dialog { visible: true, .. }
                 ) {
                     let overlay = taffy.layout(ids[i]).unwrap();
@@ -2214,14 +2134,25 @@ fn collect_stateful_ids_impl<Msg>(
             collect_stateful_ids_impl(child, out, path);
             path.pop();
         }
-        Widget::Modal { child, .. } => {
-            out.push((widget.resolved_id(path).unwrap(), "modal"));
+        Widget::Modal { child, visible, .. } => {
+            let id = widget.resolved_id(path).unwrap();
+            out.push((id, "modal"));
+            if *visible {
+                out.push((modal_scroll_id(id), "scroll"));
+            }
             path.push(0);
             collect_stateful_ids_impl(child, out, path);
             path.pop();
         }
-        Widget::Dialog { child, .. }
-        | Widget::Accordion { child, .. }
+        Widget::Dialog { child, visible, .. } => {
+            if *visible {
+                out.push((widget.resolved_id(path).unwrap(), "scroll"));
+            }
+            path.push(0);
+            collect_stateful_ids_impl(child, out, path);
+            path.pop();
+        }
+        Widget::Accordion { child, .. }
         | Widget::ButtonContent { child, .. }
         | Widget::Container { child, .. }
         | Widget::PointerRegion { child, .. }
@@ -2877,6 +2808,17 @@ fn find_input_geometry_impl<Msg>(
             path.pop();
             result
         }
+        Widget::Modal {
+            visible: true,
+            child,
+            ..
+        } => {
+            let panel = modal_viewport(taffy, node_id, Point::default())?;
+            path.push(0);
+            let result = find_input_geometry_impl(child, taffy, panel.document, target_id, path);
+            path.pop();
+            result
+        }
         Widget::Container { child, .. }
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
@@ -2885,9 +2827,7 @@ fn find_input_geometry_impl<Msg>(
         | Widget::ContextMenu { child, .. }
         | Widget::ContextMenuWith { child, .. }
         | Widget::ScrollView { child, .. }
-        | Widget::Accordion { child, .. }
-        | Widget::Modal { child, .. }
-        | Widget::Dialog { child, .. } => {
+        | Widget::Accordion { child, .. } => {
             let ids = taffy.children(node_id).ok()?;
             if ids.is_empty() {
                 return None;
@@ -3249,27 +3189,30 @@ fn find_context_menu_target_impl<Msg>(
             path.pop();
             hit.or(Some(ContextMenuTargetSearchResult::Blocked))
         }
-        Widget::Modal { visible, child, .. } | Widget::Dialog { visible, child, .. } => {
-            if !visible {
-                return None;
+        Widget::Modal {
+            visible: true,
+            child,
+            ..
+        } => {
+            let panel = modal_viewport(taffy, node_id, abs_pos)?;
+            if !panel.rect.contains(mouse) {
+                return Some(ContextMenuTargetSearchResult::Blocked);
             }
-            let ids = taffy.children(node_id).ok()?;
-            if ids.is_empty() {
-                return None;
-            }
+            let scroll = panel.scroll(widget_states, modal_scroll_id(widget.resolved_id(path)?));
             path.push(0);
             let hit = find_context_menu_target_impl(
                 child,
                 taffy,
-                ids[0],
+                panel.document,
                 mouse,
-                abs_pos,
+                panel.document_origin(scroll.offset_y),
                 widget_states,
                 path,
             );
             path.pop();
-            hit
+            hit.or(Some(ContextMenuTargetSearchResult::Blocked))
         }
+        Widget::Dialog { visible: true, .. } => Some(ContextMenuTargetSearchResult::Blocked),
         Widget::VirtualList {
             item_height,
             item_count,
@@ -3556,6 +3499,48 @@ fn find_scroll_focus_impl<Msg>(
             path.pop();
             result.or(Some(ScrollFocusHit::Blocked))
         }
+        Widget::Modal {
+            visible: true,
+            child,
+            ..
+        } => {
+            let panel = modal_viewport(taffy, node_id, abs_pos)?;
+            if !panel.rect.contains(mouse) {
+                return Some(ScrollFocusHit::Blocked);
+            }
+            let id = modal_scroll_id(widget.resolved_id(path)?);
+            let scroll = panel.scroll(widget_states, id);
+            path.push(0);
+            let child_result = find_scroll_focus_impl(
+                child,
+                taffy,
+                panel.document,
+                mouse,
+                panel.document_origin(scroll.offset_y),
+                widget_states,
+                wheel,
+                path,
+            );
+            path.pop();
+            child_result.or(Some(if scroll.max_offset() > 0.0 {
+                ScrollFocusHit::Target(id)
+            } else {
+                ScrollFocusHit::Blocked
+            }))
+        }
+        Widget::Dialog { visible: true, .. } => {
+            let card = DialogCard::get(taffy, node_id, abs_pos)?;
+            let id = widget.resolved_id(path)?;
+            Some(
+                if card.rect.contains(mouse)
+                    && card.body.scroll(widget_states, id).max_offset() > 0.0
+                {
+                    ScrollFocusHit::Target(id)
+                } else {
+                    ScrollFocusHit::Blocked
+                },
+            )
+        }
         Widget::Container { child, .. }
         | Widget::PointerRegion { child, .. }
         | Widget::PointerRegionWith { child, .. }
@@ -3563,9 +3548,7 @@ fn find_scroll_focus_impl<Msg>(
         | Widget::TooltipWithKbd { child, .. }
         | Widget::ContextMenu { child, .. }
         | Widget::ContextMenuWith { child, .. }
-        | Widget::Accordion { child, .. }
-        | Widget::Modal { child, .. }
-        | Widget::Dialog { child, .. } => {
+        | Widget::Accordion { child, .. } => {
             let ids = taffy.children(node_id).ok()?;
             if ids.is_empty() {
                 return None;
@@ -3721,6 +3704,28 @@ fn scrollbar_track_rect(abs_pos: Point, size: (f32, f32)) -> SkiaRect {
         abs_pos.y,
         SCROLLBAR_W,
         size.1,
+    )
+}
+
+fn card_scrollbar_hit(
+    panel: CardViewport,
+    scroll: &crate::engine::widget_state::ScrollState,
+    id: u64,
+    mouse: Point,
+) -> Option<ScrollbarDragHit> {
+    let (thumb_y, thumb_h) = panel.thumb(scroll)?;
+    scrollbar_drag_hit(
+        id,
+        panel.document_origin(0.0),
+        (panel.rect.width(), panel.rect.height()),
+        ScrollbarMetrics {
+            current_offset: scroll.offset_y,
+            viewport_h: scroll.viewport_h,
+            content_h: scroll.content_height,
+            thumb_y,
+            thumb_h,
+        },
+        mouse,
     )
 }
 
@@ -4114,27 +4119,24 @@ fn find_scrollbar_drag_hit_impl<Msg>(
             *blocked = true;
             hit
         }
-        Widget::Modal { child, visible, .. } | Widget::Dialog { child, visible, .. } => {
-            if !visible {
-                return None;
-            }
-            let child_node = *taffy.children(node_id).ok()?.first()?;
-            let child_layout = taffy.layout(child_node).ok()?;
-            let card = match widget {
-                Widget::Dialog { position, .. } => {
-                    dialog_card_rect(*position, (rect.width(), rect.height()))
-                }
-                _ => modal_card_rect(child_layout.size.height, (rect.width(), rect.height())),
-            }
-            .with_offset((abs_pos.x, abs_pos.y));
-            let hit = if card.contains(mouse) {
+        Widget::Modal {
+            child,
+            visible: true,
+            ..
+        } => {
+            let panel = modal_viewport(taffy, node_id, abs_pos)?;
+            let id = modal_scroll_id(widget.resolved_id(path)?);
+            let scroll = panel.scroll(widget_states, id);
+            let hit = if let Some(hit) = card_scrollbar_hit(panel, &scroll, id, mouse) {
+                Some(hit)
+            } else if panel.rect.contains(mouse) {
                 path.push(0);
                 let hit = find_scrollbar_drag_hit_impl(
                     child,
                     taffy,
-                    child_node,
+                    panel.document,
                     mouse,
-                    Point::new(card.left, card.top),
+                    panel.document_origin(scroll.offset_y),
                     widget_states,
                     path,
                     blocked,
@@ -4146,6 +4148,12 @@ fn find_scrollbar_drag_hit_impl<Msg>(
             };
             *blocked = true;
             hit
+        }
+        Widget::Dialog { visible: true, .. } => {
+            *blocked = true;
+            let card = DialogCard::get(taffy, node_id, abs_pos)?;
+            let id = widget.resolved_id(path)?;
+            card_scrollbar_hit(card.body, &card.body.scroll(widget_states, id), id, mouse)
         }
         Widget::Popover { anchor, .. } => {
             let ids = taffy.children(node_id).ok()?;
@@ -4402,7 +4410,7 @@ mod tests {
     use winit::dpi::PhysicalSize;
 
     use super::{
-        HitResult, ScrollbarMetrics, collect_input_ids, collect_stateful_ids, dialog_card_rect,
+        DialogCard, HitResult, ScrollbarMetrics, collect_input_ids, collect_stateful_ids,
         find_context_menu_target, find_context_menu_target_with_metadata, find_scroll_focus,
         find_scrollbar_drag_hit, hit_test, rounded_rect_contains, scrollbar_drag_hit,
     };
@@ -5437,26 +5445,19 @@ mod tests {
             style: Style::default(),
         };
         let states = HashMap::new();
-        let mut taffy = TaffyTree::new();
-        let root = build_taffy_tree(
-            &mut taffy,
-            &widget,
-            std::rc::Rc::new(std::cell::RefCell::new(cosmic_text::FontSystem::new())),
-            &states,
-        );
-        compute_layout(
-            &mut taffy,
-            root,
-            PhysicalSize::new(400, 300),
-            std::rc::Rc::new(std::cell::RefCell::new(cosmic_text::FontSystem::new())),
-            &crate::render::RichTextRenderer::default(),
-        );
+        let (taffy, root) = test_layout(&widget, &states, PhysicalSize::new(400, 300));
+        let card = super::modal_viewport(&taffy, root, Point::default()).unwrap();
+        assert!((card.rect.center_y() - 150.0).abs() <= 1.0);
+        assert!(card.rect.height() < 200.0);
+        let button =
+            crate::layout::overlay_card::frame(&taffy, card.document, card.document_origin(0.0))
+                .unwrap();
 
         let hit = hit_test(
             &widget,
             &taffy,
             root,
-            Point::new(70.0, 60.0),
+            button.center(),
             Point::new(0.0, 0.0),
             &states,
         );
@@ -5709,14 +5710,33 @@ mod tests {
 
     #[test]
     fn dialog_card_rect_respects_vertical_position() {
-        let viewport = (800.0, 600.0);
-        let top = dialog_card_rect(DialogPosition::Top, viewport);
-        let center = dialog_card_rect(DialogPosition::Center, viewport);
-        let bottom = dialog_card_rect(DialogPosition::Bottom, viewport);
+        let layout = |position| {
+            let dialog = Widget::dialog_positioned(
+                "Confirm",
+                "Continue?",
+                "Yes",
+                "No",
+                true,
+                position,
+                (),
+                (),
+                None,
+                Style::default(),
+                Widget::Spacer {
+                    style: Style::default(),
+                },
+            );
+            let (tree, root) = test_layout(&dialog, &HashMap::new(), PhysicalSize::new(800, 600));
+            DialogCard::get(&tree, root, Point::default()).unwrap().rect
+        };
+        let top = layout(DialogPosition::Top);
+        let center = layout(DialogPosition::Center);
+        let bottom = layout(DialogPosition::Bottom);
 
         assert!(top.top < center.top);
         assert!(center.top < bottom.top);
-        assert!((center.top - 200.0).abs() < f32::EPSILON);
+        assert!(center.height() < 200.0);
+        assert!((center.center_y() - 300.0).abs() <= 1.0);
     }
 }
 

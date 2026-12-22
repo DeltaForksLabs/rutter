@@ -14,6 +14,7 @@ use winit::dpi::PhysicalSize;
 use crate::engine::widget_state::WidgetState;
 use crate::i18n::LayoutDirection;
 use crate::input_state::InputWidgetState;
+use crate::layout::overlay_card::{DialogCard, modal_scroll_id, modal_viewport};
 use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
 use crate::render::{RichTextRenderer, RichTextResources};
 use crate::widget::id::resolve_accessibility_path_id;
@@ -450,9 +451,12 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
                     Vec::new()
                 }
             }
-            Widget::Dialog { child, visible, .. } => {
-                self.collect_dialog(widget, child, *visible, node, frame, path)
-            }
+            Widget::Dialog {
+                visible: true,
+                title,
+                message,
+                ..
+            } => self.collect_dialog(widget, node, frame, (title, message), path),
             Widget::DropdownMenu { label, entries, .. } => {
                 let start = self.nodes.len();
                 let children = dropdown_menu::collect(self, widget, label, entries, frame, path);
@@ -900,37 +904,52 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
         if !visible {
             return Vec::new();
         }
-        let children = self.collect_single_child(child, node, frame.origin, path);
-        self.push_node(
-            widget.resolved_id(path).unwrap(),
-            Role::Dialog,
-            frame.rect,
-            children,
+        let Some(panel) = node.and_then(|node| modal_viewport(self.taffy, node, frame.origin))
+        else {
+            return Vec::new();
+        };
+        let owner = widget.resolved_id(path).unwrap();
+        let scroll = panel.scroll(self.inputs.widget_states, modal_scroll_id(owner));
+        let rect = access_rect(panel.rect);
+        self.clip_grid_headers(rect);
+        path.push(0);
+        let children = self.collect(
+            child,
+            Some(panel.document),
+            panel.document_origin(scroll.offset_y),
+            path,
         );
-        vec![access_node_id(widget.resolved_id(path).unwrap())]
+        path.pop();
+        let mut access = self.widget_node(widget, Role::Dialog, rect, path);
+        access.set_children(children);
+        access.set_modal();
+        access.set_clips_children();
+        let id = access_node_id(owner);
+        self.nodes.push((id, access));
+        vec![id]
     }
 
     fn collect_dialog<Msg>(
         &mut self,
         widget: &Widget<Msg>,
-        child: &Widget<Msg>,
-        visible: bool,
         node: Option<TaffyNodeId>,
         frame: LayoutFrame,
-        path: &mut Vec<usize>,
+        (title, message): (&str, &str),
+        path: &[usize],
     ) -> Vec<NodeId> {
-        if !visible {
+        let Some(card) = node.and_then(|node| DialogCard::get(self.taffy, node, frame.origin))
+        else {
             return Vec::new();
-        }
-        let mut children = self.collect_single_child(child, node, frame.origin, path);
-        children.extend(self.push_dialog_actions(widget, frame.rect, path));
-        self.push_node(
-            widget.resolved_id(path).unwrap(),
-            Role::AlertDialog,
-            frame.rect,
-            children,
-        );
-        vec![access_node_id(widget.resolved_id(path).unwrap())]
+        };
+        let mut access = self.widget_node(widget, Role::AlertDialog, access_rect(card.rect), path);
+        access.set_label(title);
+        access.set_description(message);
+        access.set_modal();
+        let children = self.push_dialog_actions(widget, &card, path);
+        access.set_children(children);
+        let id = access_node_id(widget.resolved_id(path).unwrap());
+        self.nodes.push((id, access));
+        vec![id]
     }
 
     fn collect_leaf<Msg>(
@@ -1344,17 +1363,17 @@ impl<'layout, 'input> AccessibilityBuilder<'layout, 'input> {
     fn push_dialog_actions<Msg>(
         &mut self,
         widget: &Widget<Msg>,
-        rect: Rect,
+        card: &DialogCard,
         path: &[usize],
     ) -> Vec<NodeId> {
         let mut ids = Vec::new();
-        if let Some(cancel) = dialog_action_node(widget, rect, path, DialogAction::Cancel) {
-            ids.push(cancel.0);
-            self.nodes.push(cancel);
-        }
-        if let Some(confirm) = dialog_action_node(widget, rect, path, DialogAction::Confirm) {
-            ids.push(confirm.0);
-            self.nodes.push(confirm);
+        for action in [DialogAction::Cancel, DialogAction::Confirm] {
+            if let Some(node) =
+                dialog_action_node(widget, access_rect(card.action(action)), path, action)
+            {
+                ids.push(node.0);
+                self.nodes.push(node);
+            }
         }
         ids
     }

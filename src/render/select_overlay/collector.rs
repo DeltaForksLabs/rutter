@@ -6,11 +6,12 @@ use std::collections::{HashMap, HashSet};
 use skia_safe::{Point, Rect as SkiaRect};
 use taffy::prelude::{NodeId, TaffyTree};
 
-use super::super::hit_test::{modal_card_rect, popover_rect};
+use super::super::hit_test::popover_rect;
 use crate::engine::widget_state::{PopoverState, WidgetState};
 use crate::i18n::LayoutDirection;
 use crate::input_state::InputWidgetState;
 use crate::layout::RutterContext;
+use crate::layout::overlay_card::{modal_scroll_id, modal_viewport};
 use crate::widget::Widget;
 use crate::widgets::dropdown_menu::{DropdownMenuEntry, DropdownMenuState};
 use crate::widgets::table_of_contents::layout_nodes;
@@ -413,9 +414,11 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
             Widget::Accordion {
                 expanded, child, ..
             } => self.visit_accordion(*expanded, child, node, absolute),
-            Widget::Modal { visible, child, .. } => {
-                self.visit_modal(*visible, child, node, absolute, size)
-            }
+            Widget::Modal {
+                visible: true,
+                child,
+                ..
+            } => self.visit_modal(widget, child, node, absolute),
             Widget::Drawer {
                 open: true,
                 options,
@@ -659,29 +662,20 @@ impl<'tree, 'widget, 'entry: 'widget, Msg> SelectOverlayCollector<'tree, 'widget
 
     fn visit_modal(
         &mut self,
-        visible: bool,
+        widget: &'widget Widget<'entry, Msg>,
         child: &'widget Widget<'entry, Msg>,
         node: NodeId,
         absolute: Point,
-        size: (f32, f32),
     ) {
-        if !visible {
-            return;
-        }
-        let child_node = self
-            .taffy
-            .children(node)
-            .ok()
-            .and_then(|ids| ids.first().copied());
-        let Some(child_node) = child_node else {
+        let Some(panel) = modal_viewport(self.taffy, node, absolute) else {
             return;
         };
-        let Ok(child_layout) = self.taffy.layout(child_node) else {
-            return;
-        };
-        let card = modal_card_rect(child_layout.size.height, size);
-        let parent = Point::new(absolute.x + card.left, absolute.y + card.top);
-        self.visit_overlay_child(child, child_node, parent, 0, 1);
+        let id = modal_scroll_id(widget.resolved_id(&self.path).unwrap());
+        let offset = panel.scroll(self.widget_states, id).offset_y;
+        let previous_clip = self.clip;
+        self.clip = intersect_optional(previous_clip, panel.rect);
+        self.visit_overlay_child(child, panel.document, panel.document_origin(offset), 0, 1);
+        self.clip = previous_clip;
     }
 
     fn visit_popover(

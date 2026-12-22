@@ -1,5 +1,31 @@
 # Development Log
 
+## [2026-12-22T02:01:04-03:00] - Prepare Content-Sized Overlay Commit - 0.60.1
+
+**Context:** Package the modal and dialog card sizing fix in a new patch commit.
+
+**Challenge:** Synchronize version metadata without changing dependency resolution or including the ignored local issue report.
+
+**Decision:** Bump the patch version because the fix preserves public constructors, variant shapes, and callback contracts. Leave `.gitignore` and the local renamed report out of the commit.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, this log, and the overlay layout, rendering, input, accessibility and test changes recorded below.
+
+**Validation:** Locked/offline Cargo metadata resolved Rutter 0.60.1 for Linux and FreeBSD; formatting and whitespace checks passed. At the user's request, tests were not rerun for the version bump. The correction was already tested before the bump.
+
+## [2026-12-22T01:43:31-03:00] - Size Modal and Dialog Cards to Their Content - Unreleased
+
+**Context:** Remove the fixed 200 px card height from short forms and confirmations.
+
+**Challenge:** The previous painter derived the card and action rectangles after layout; input, scrolling, overlays, and AccessKit did not all use those same rectangles.
+
+**Alternatives:** An opt-in compact variant would preserve the 200 px appearance but would duplicate widget traversal and leave the existing layout/paint divergence in place. The existing constructors can instead use the resolved content geometry without changing their signatures or widget paths.
+
+**Decision:** Lay out synthetic card and viewport nodes inside the existing blockers. Resolve the horizontal constraints before measuring height; the first visual review caught a clipped dialog line and wrapped modal action that the preliminary flex-basis measurement missed. Modals keep application-owned form padding and scroll overflowing content. Dialog text shares the regular wrapped paragraph renderer and scrolls separately from the action row. Pointer, wheel, drag, focus reveal and AccessKit use the resolved geometry, with full labels and description retained for accessibility.
+
+**Files Changed:** `src/layout/overlay_card.rs`, `src/layout.rs`, renderer and hit testing, scroll/focus runtime, AccessKit projection, overlay regressions, and README.
+
+**Validation:** The final locked/offline `overlay_card` filter passed 6 tests, including viewport geometry at 320/800 px, localized wrapping, RTL, the validated field's focus reveal, fixed dialog actions, wheel/keyboard routing, clipped raster output, and AccessKit bounds. The initial `dialog` and `modal` filters passed 9 and 34 tests respectively. Formatting, whitespace checks, all-targets/all-features Clippy with `-D warnings`, and the locked/offline binary build passed. The `dialog` and `modal_toast` demos passed the final X11 Weston/Xwayland smoke at 1×, 1.5×, and 2× in both themes. The visual review verified the full two-line confirmation and both wrapped modal buttons in the 800×600 window, plus keyboard scroll and a working fixed footer at 320×125. The original broader run was stopped after the visual defect was found; the final locked/offline all-features suite passed 2,031 tests with 44 ignored on the corrected source before the version bump. Ferrous Files, native Wayland, non-Linux systems, and a real screen reader were not tested.
+
 ## [2026-12-21T11:52:33-03:00] - Prepare the Context Menu Sizing Commit - 0.60.0
 
 **Context:** Package configurable context menu height in a new release commit.

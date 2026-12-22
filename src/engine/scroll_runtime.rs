@@ -9,14 +9,14 @@ use taffy::prelude::{NodeId, TaffyTree};
 
 use super::widget_state::WidgetState;
 use crate::i18n::LayoutDirection;
+use crate::layout::overlay_card::{CardViewport, DialogCard, modal_scroll_id, modal_viewport};
 use crate::layout::{RutterContext, SCROLLBAR_W, build_layout_tree, compute_layout_with_renderer};
 use crate::render::RichTextRenderer;
 use crate::render::hit_test::{
-    dialog_card_rect, interactive_carousel_card_rect, modal_card_rect, popover_rect,
-    virtual_item_physical_size,
+    interactive_carousel_card_rect, popover_rect, virtual_item_physical_size,
 };
 use crate::widget::{
-    KeyedVirtualItems, Widget, pop_interactive_virtual_item_path,
+    DialogAction, KeyedVirtualItems, Widget, pop_interactive_virtual_item_path,
     push_interactive_virtual_item_path,
 };
 use crate::widgets::carousel::geometry::carousel_item_frames;
@@ -37,6 +37,7 @@ pub(super) fn geometry_work() -> (usize, usize) {
 pub(super) struct ViewportGeometry {
     pub pointer_regions: HashMap<u64, Rect>,
     pub drawers: Vec<DrawerFrame>,
+    pub card_thumb_extents: HashMap<u64, f32>,
     pub sliders: HashMap<u64, Rect>,
     pub menubar_controls: HashMap<u64, Rect>,
     pub visible_menubars: HashSet<u64>,
@@ -99,6 +100,7 @@ pub(super) fn reconcile<Msg>(
     };
     pass.geometry.hidden_focus.clear();
     pass.geometry.drawers.clear();
+    pass.geometry.card_thumb_extents.clear();
     pass.geometry.pointer_regions.clear();
     pass.geometry.sliders.clear();
     pass.geometry.menubar_controls.clear();
@@ -353,32 +355,44 @@ impl GeometryPass<'_> {
                 );
             }
             Widget::Modal {
-                visible: shown,
-                child,
-                ..
-            }
-            | Widget::Dialog {
-                visible: shown,
+                visible: true,
                 child,
                 ..
             } => {
-                let child_node = self.first(node)?;
-                let child_layout = self.taffy.layout(child_node).ok()?;
-                let card = match widget {
-                    Widget::Dialog { position, .. } => {
-                        dialog_card_rect(*position, (frame.width(), frame.height()))
-                    }
-                    _ => modal_card_rect(child_layout.size.height, (frame.width(), frame.height())),
-                };
-                let card = card.with_offset((absolute.x, absolute.y));
-                self.child(
+                let panel = modal_viewport(self.taffy, node, absolute)?;
+                let owner = widget.resolved_id(&self.path)?;
+                let id = modal_scroll_id(owner);
+                self.sync_card_scroll(panel, id);
+                let child_target = self.child(
                     child,
-                    child_node,
-                    Point::new(card.left, card.top),
-                    card,
-                    visible && *shown,
+                    panel.document,
+                    panel.document_origin(self.offset(id)),
+                    intersection(clip, panel.rect),
+                    visible,
                     0,
                 );
+                self.reveal_scroll(id, panel.rect, child_target);
+                if visible && self.focus == Some(owner) {
+                    self.geometry.focused_scroll = Some(id);
+                }
+                // Focus in a blocking card must not scroll the document below.
+                return None;
+            }
+            Widget::Dialog { visible: true, .. } => {
+                let card = DialogCard::get(self.taffy, node, absolute)?;
+                let id = widget.resolved_id(&self.path)?;
+                self.sync_card_scroll(card.body, id);
+                if visible
+                    && [DialogAction::Cancel, DialogAction::Confirm]
+                        .iter()
+                        .any(|action| {
+                            widget.dialog_action_focus_id(&self.path, *action) == self.focus
+                                && self.focus.is_some()
+                        })
+                {
+                    self.geometry.focused_scroll = Some(id);
+                }
+                return None;
             }
             Widget::Accordion {
                 child, expanded, ..
@@ -720,6 +734,19 @@ impl GeometryPass<'_> {
             .get(&id)
             .and_then(WidgetState::as_scroll)
             .map_or(0.0, |state| state.offset_y)
+    }
+
+    fn sync_card_scroll(&mut self, panel: CardViewport, id: u64) {
+        if let Some(state) = self
+            .states
+            .get_mut(&id)
+            .and_then(WidgetState::as_scroll_mut)
+        {
+            panel.sync_scroll(state);
+            if let Some((_, height)) = panel.thumb(state) {
+                self.geometry.card_thumb_extents.insert(id, height);
+            }
+        }
     }
 
     fn reveal_scroll(&mut self, id: u64, viewport: Rect, target: Option<Rect>) -> Option<Rect> {

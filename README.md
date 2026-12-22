@@ -132,7 +132,11 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.60.0.** [Context menus](#contextmenu-widget-example) can
+**Current version: 0.60.1.** Modal and dialog cards size to their content.
+In short windows, dialog text scrolls without moving the action buttons.
+Existing constructors are unchanged.
+
+**Version 0.60.0** let [context menus](#contextmenu-widget-example)
 set a maximum height for the root panel and its submenus, in both overlay and
 native presentation. The default remains 320 logical pixels. Exhaustive
 matches on `Widget` must handle `Widget::ContextMenuWith`.
@@ -595,6 +599,17 @@ live ancestor scroll offsets; a clipped-out trigger suppresses popup presentatio
 without losing its logical open state, so scrolling it back restores it and
 Escape/outside-click dismissal still works. Tab/Shift+Tab reveals focused
 controls through ancestor scroll viewports, including nested viewports.
+
+**Modal and dialog sizing:** `Widget::modal` lays out its child at the bounded
+card width and uses that content's natural height. Keep padding on the form
+itself; excess height scrolls inside the modal, including when Tab reveals an
+off-screen control. `Widget::dialog` sizes its card to the wrapped title and
+message. On short windows the text scrolls independently of the confirm and
+cancel row; with an action focused, use the arrow or page keys, Home, or End to
+read the rest. Dialog action labels can ellipsize in narrow cards; AccessKit
+retains their full labels and the full message. Existing constructors and
+backdrop callbacks are unchanged. Try `cargo run -- modal_toast` and
+`cargo run -- dialog`.
 
 **Layout compatibility:** `Text` and `Heading` now measure and paint the same
 wrapped, direction-aware paragraph inside their padded content box. Narrow text

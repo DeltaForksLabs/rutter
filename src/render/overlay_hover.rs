@@ -286,9 +286,12 @@ impl<'tree> PopoverHoverVisitor<'tree> {
             Widget::Accordion {
                 expanded, child, ..
             } => *expanded && self.captures_pointer_in_first_child(child, node),
-            Widget::Modal { visible, child, .. } | Widget::Dialog { visible, child, .. } => {
-                *visible && self.captures_pointer_in_first_child(child, node)
-            }
+            Widget::Modal {
+                visible: true,
+                child,
+                ..
+            } => crate::layout::overlay_card::modal_viewport(self.taffy, node, Point::default())
+                .is_some_and(|panel| self.captures_pointer_in_child(child, panel.document, 0)),
             Widget::Drawer {
                 open: true, child, ..
             } => crate::widget::drawer::DrawerPanel::get(self.taffy, node, Point::default())

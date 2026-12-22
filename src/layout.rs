@@ -31,6 +31,7 @@ use crate::widgets::table_of_contents::{
 use crate::widgets::time::clock_layout_text;
 
 pub(crate) mod field;
+pub(crate) mod overlay_card;
 
 #[cfg(test)]
 #[path = "../tests/unit/widget_spacing_layout_unit_tests.rs"]
@@ -385,7 +386,7 @@ impl LayoutBlueprint {
                     path.push(0);
                     let child = Self::from_widget_with_path(child, path);
                     path.pop();
-                    Self::with_children(Some(resolved_id), overlay_style(style), vec![child])
+                    overlay_card::modal(resolved_id, overlay_style(style), child)
                 } else {
                     Self::leaf(
                         Some(resolved_id),
@@ -400,14 +401,27 @@ impl LayoutBlueprint {
                 child,
                 style,
                 visible,
+                title,
+                message,
+                position,
                 ..
             } => {
                 let resolved_id = widget.resolved_id(path).unwrap();
                 if *visible {
                     path.push(0);
-                    let child = Self::from_widget_with_path(child, path);
+                    let mut child = Self::from_widget_with_path(child, path);
                     path.pop();
-                    Self::with_children(Some(resolved_id), overlay_style(style), vec![child])
+                    // The legacy child was never painted by Dialog. Keep its
+                    // widget path but exclude it from the built-in card layout.
+                    child.style.display = Display::None;
+                    overlay_card::dialog(
+                        resolved_id,
+                        overlay_style(style),
+                        child,
+                        *position,
+                        title,
+                        message,
+                    )
                 } else {
                     Self::leaf(
                         Some(resolved_id),

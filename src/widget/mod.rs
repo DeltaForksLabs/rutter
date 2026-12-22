@@ -690,6 +690,7 @@ pub(crate) enum WidgetIdTag {
     ToastClose = 66,
     FileTree = 67,
     FileTreeRow = 68,
+    ModalViewport = 69,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2712,6 +2713,8 @@ impl<'a, Msg> Widget<'a, Msg> {
         }
     }
 
+    /// Shows a blocking card sized to its laid-out child. The child owns the
+    /// form padding; content past the available height scrolls inside the card.
     pub fn modal(
         visible: bool,
         child: Widget<'a, Msg>,
@@ -2727,6 +2730,8 @@ impl<'a, Msg> Widget<'a, Msg> {
         }
     }
 
+    /// Shows a centered confirmation sized to its wrapped title and message.
+    /// In short viewports the text scrolls while the action row stays visible.
     #[allow(clippy::too_many_arguments)]
     pub fn dialog(
         title: &'a str,

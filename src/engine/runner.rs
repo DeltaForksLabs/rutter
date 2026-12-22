@@ -600,7 +600,7 @@ pub(super) struct ScrollDrag {
     start_offset: f32,
     viewport_extent: f32,
     content_extent: f32,
-    grid_thumb_extent: Option<f32>,
+    painted_thumb_extent: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -929,13 +929,14 @@ impl<A: AppLogic + 'static> ApplicationHandler for RutterRunner<A> {
                         pointer_delta
                     };
                     let scrollable = (drag.content_extent - drag.viewport_extent).max(1.0);
-                    let thumb = drag.grid_thumb_extent.unwrap_or_else(|| {
+                    let thumb = drag.painted_thumb_extent.unwrap_or_else(|| {
                         (drag.viewport_extent / drag.content_extent * drag.viewport_extent)
                             .max(20.0)
                     });
                     let track = drag.viewport_extent - thumb;
                     let ratio = scrollable / track.max(1.0);
-                    let new_offset = if drag.grid_thumb_extent.is_some() && track <= f32::EPSILON {
+                    let new_offset = if drag.painted_thumb_extent.is_some() && track <= f32::EPSILON
+                    {
                         // A thumb filling a short viewport has no draggable travel.
                         drag.start_offset
                     } else {
@@ -2857,7 +2858,7 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
             start_offset: hit.start_offset,
             viewport_extent: hit.viewport_extent,
             content_extent: hit.content_extent,
-            grid_thumb_extent: self
+            painted_thumb_extent: self
                 .engine
                 .runtime_caches
                 .vgrids
@@ -2878,6 +2879,14 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
                             geometry.scrollbar(hit.start_offset, hit.viewport_extent)
                         })
                         .map(|(_, _, height)| height)
+                })
+                .or_else(|| {
+                    self.engine
+                        .runtime_caches
+                        .viewport_geometry
+                        .card_thumb_extents
+                        .get(&hit.id)
+                        .copied()
                 }),
         });
         self.engine.active_scroll_id = Some(hit.id);

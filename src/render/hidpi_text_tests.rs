@@ -132,51 +132,84 @@ fn hidpi_input_ink_stays_with_the_caret_and_selection() {
 
 #[test]
 fn hidpi_wrapped_dialog_warning_stays_inside_its_card() {
-    let mut fonts = FontSystem::new();
-    let mut swash = SwashCache::new();
-    let mut text_cache = TextBufferCache::default();
-    let mut font_cache = HashMap::new();
+    use crate::layout::overlay_card::frame;
+    use taffy::prelude::Style;
+    const WARNING: &str =
+        "Selected files will be permanently removed.\nThis action cannot be undone.";
+    let renderer = RichTextRenderer::default();
+    let widget = Widget::dialog(
+        "Delete files?",
+        WARNING,
+        "Delete",
+        "Cancel",
+        true,
+        (),
+        (),
+        None,
+        Style::default(),
+        Widget::Spacer {
+            style: Style::default(),
+        },
+    );
     for theme in [Theme::light(), Theme::dark()] {
         for size in [(320.0, 260.0), (800.0, 600.0)] {
-            let card = dialog_card_rect(DialogPosition::Center, size);
-            let top = card.top + 60.0;
+            let mut taffy = TaffyTree::new();
+            let node = build_layout_tree(&mut taffy, &widget, LayoutDirection::Ltr);
+            compute_layout_with_renderer(
+                &mut taffy,
+                node,
+                PhysicalSize::new(size.0 as u32, size.1 as u32),
+                &renderer,
+            );
+            let card = || DialogCard::get(&taffy, node, Point::default()).unwrap();
+            let panel = card();
+            let doc = frame(&taffy, panel.body.document, panel.body.document_origin(0.0)).unwrap();
+            let text = taffy.child_at_index(panel.body.document, 1).unwrap();
+            let bounds = frame(&taffy, text, Point::new(doc.left, doc.top)).unwrap();
+            let line_split = bounds.top
+                + renderer
+                    .measure_plain(
+                        "Selected files will be permanently removed.",
+                        MESSAGE_SIZE,
+                        crate::render::rich_text::RichTextWidth::Definite(bounds.width()),
+                        RichTextDirection::LeftToRight,
+                    )
+                    .height;
             let mut reference = None;
             for scale in [1.0, 1.5, 2.0] {
-                let mut paint_dialog = |message| {
+                let paint_dialog = |message| {
                     let mut surface = raster(size, scale);
                     draw_dialog(DialogRenderInput {
                         canvas: surface.canvas(),
+                        taffy: &taffy,
+                        node,
+                        card: card(),
+                        scroll: panel.body.scroll(&HashMap::new(), 1),
                         title: "Delete files?",
                         message,
                         confirm_label: "Delete",
                         cancel_label: "Cancel",
-                        position: DialogPosition::Center,
                         size,
                         focused_id: None,
                         confirm_focus_id: None,
                         cancel_focus_id: None,
-                        font_cache: &mut font_cache,
-                        text_cache: &mut text_cache,
                         theme: &theme,
-                        fs: &mut fonts,
-                        swash: &mut swash,
-                        scale,
+                        renderer: &renderer,
                     });
                     surface
                 };
                 let mut empty = paint_dialog("");
-                let mut dialog = paint_dialog(
-                    "Selected files will be permanently removed. This action cannot be undone.",
-                );
+                let mut dialog = paint_dialog(WARNING);
                 let ink = changed_ink(&mut dialog, &mut empty, scale, None);
                 assert!(
-                    ink.left >= card.left + 22.0
-                        && ink.right <= card.right - 22.0
-                        && ink.top >= top
-                        && ink.bottom <= card.bottom - 60.0,
-                    "warning escaped its content band at {scale}x: {ink:?} within {card:?}"
+                    ink.left >= bounds.left - 1.0
+                        && ink.right <= bounds.right + 1.0
+                        && ink.top >= bounds.top - 1.0
+                        && ink.bottom <= bounds.bottom + 1.0
+                        && ink.bottom <= panel.confirm.top,
+                    "warning escaped its content band at {scale}x: {ink:?} within {bounds:?}"
                 );
-                for row in [top..top + 20.0, top + 20.0..top + 40.0] {
+                for row in [bounds.top..line_split, line_split..bounds.bottom] {
                     changed_ink(&mut dialog, &mut empty, scale, Some(row));
                 }
                 assert_same_logical_ink(*reference.get_or_insert(ink), ink, scale);

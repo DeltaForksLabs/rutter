@@ -4734,17 +4734,53 @@ impl<A: AppLogic> RutterEngine<A> {
                 )?;
                 path.pop();
             }
+            Widget::Modal {
+                visible: true,
+                child,
+                ..
+            } => {
+                use crate::layout::overlay_card::{modal_scroll_id, modal_viewport};
+                if let Some(panel) = traversal
+                    .node
+                    .and_then(|node| modal_viewport(sources.taffy, node, abs_pos))
+                {
+                    let id = modal_scroll_id(widget.resolved_id(path).unwrap());
+                    if traversal.disabled {
+                        runtime_caches.disabled_scrolls.insert(id);
+                    }
+                    let offset = panel.scroll(widget_states, id).offset_y;
+                    path.push(0);
+                    Self::sync_runtime_metadata_impl(
+                        runtime_caches,
+                        widget_states,
+                        selection_states,
+                        sources,
+                        child,
+                        RuntimeMetadataTraversal {
+                            node: Some(panel.document),
+                            abs: panel.document_origin(offset),
+                            ..traversal
+                        },
+                        path,
+                    )?;
+                    path.pop();
+                }
+            }
             Widget::Container { child, .. }
             | Widget::Accordion { child, .. }
             | Widget::Dialog { child, .. }
+            | Widget::Modal {
+                visible: false,
+                child,
+                ..
+            }
             | Widget::PointerRegion { child, .. }
             | Widget::PointerRegionWith { child, .. }
             | Widget::ScrollView { child, .. }
             | Widget::Tooltip { child, .. }
             | Widget::TooltipWithKbd { child, .. }
             | Widget::ContextMenu { child, .. }
-            | Widget::ContextMenuWith { child, .. }
-            | Widget::Modal { child, .. } => {
+            | Widget::ContextMenuWith { child, .. } => {
                 path.push(0);
                 Self::sync_runtime_metadata_impl(
                     runtime_caches,

@@ -278,7 +278,7 @@ fn keyed_multi_scrollbar_drag_uses_painted_thumb_in_short_viewports() {
                     .scroll_drag
                     .as_ref()
                     .unwrap()
-                    .grid_thumb_extent,
+                    .painted_thumb_extent,
                 Some(thumb)
             );
             event(

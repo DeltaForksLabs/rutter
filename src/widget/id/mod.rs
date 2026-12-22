@@ -323,6 +323,15 @@ impl WidgetIdVisitor {
                 self.register_dialog(widget, DialogAction::Confirm, origin)?;
                 self.register_dialog(widget, DialogAction::Cancel, origin)
             }
+            Widget::Modal { .. } => self.insert_subwidget(
+                crate::layout::overlay_card::modal_scroll_id(
+                    widget.resolved_id(&self.path).unwrap(),
+                ),
+                WidgetIdTag::ModalViewport,
+                "ModalViewport",
+                &[],
+                origin,
+            ),
             Widget::DropdownMenu { .. } => self.register_dropdown_menu(widget, origin),
             Widget::Avatar {
                 entries: Some(entries),

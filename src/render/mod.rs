@@ -86,6 +86,8 @@ mod grid_section_tests;
 #[cfg(test)]
 mod hidpi_text_tests;
 #[cfg(test)]
+mod overlay_card_tests;
+#[cfg(test)]
 mod virtual_resource_tests;
 
 #[cfg(test)]
@@ -134,14 +136,17 @@ use crate::engine::widget_state::{
 };
 use crate::i18n::LayoutDirection;
 use crate::input_state::{InputWidgetState, cursor_x_in_run};
+use crate::layout::overlay_card::{
+    CardViewport, DialogCard, MESSAGE_SIZE, TITLE_SIZE, modal_scroll_id, modal_viewport,
+};
 use crate::layout::{
     RutterContext, SCROLLBAR_W, VIRTUAL_GRID_GAP, build_layout_tree, compute_layout_with_renderer,
 };
-use crate::render::hit_test::{dialog_card_rect, modal_card_rect, popover_rect};
+use crate::render::hit_test::popover_rect;
 use crate::theme::Theme;
 use crate::widget::{
-    ButtonVariant, CounterConfig, CustomWidgetState, DialogAction, DialogPosition, InputState,
-    KeyedVirtualItems, Orientation, VirtualSelectionWith, Widget, is_interactive_virtual_item_path,
+    ButtonVariant, CounterConfig, CustomWidgetState, DialogAction, InputState, KeyedVirtualItems,
+    Orientation, VirtualSelectionWith, Widget, is_interactive_virtual_item_path,
     pop_interactive_virtual_item_path, push_interactive_virtual_item_path,
 };
 use crate::widgets::carousel::geometry::{CarouselItemFrame, carousel_item_frames};
@@ -858,20 +863,19 @@ fn draw_popover_overlays<'w, Msg>(
                 path.pop();
             }
         }
-        Widget::Modal { visible, child, .. } | Widget::Dialog { visible, child, .. } => {
-            if !visible {
-                return;
-            }
-            if let Some(child_node) = taffy
-                .children(node)
-                .ok()
-                .and_then(|ids| ids.first().copied())
-            {
+        Widget::Modal {
+            visible: true,
+            child,
+            ..
+        } => {
+            if let Some(panel) = modal_viewport(taffy, node, abs_pos) {
+                let id = modal_scroll_id(widget.resolved_id(path).unwrap());
+                let offset = panel.scroll(widget_states, id).offset_y;
                 path.push(0);
                 draw_popover_overlays(
                     canvas,
                     taffy,
-                    child_node,
+                    panel.document,
                     child,
                     fs,
                     swash,
@@ -888,7 +892,7 @@ fn draw_popover_overlays<'w, Msg>(
                     theme,
                     scale,
                     path,
-                    abs_pos,
+                    panel.document_origin(offset),
                 );
                 path.pop();
             }
@@ -2233,7 +2237,7 @@ fn draw_widgets_impl<'w, Msg>(
                 child,
                 fs,
                 swash,
-                mouse_pos,
+                local_mouse,
                 focus,
                 shows_interaction_effects,
                 input_states,
@@ -2247,6 +2251,7 @@ fn draw_widgets_impl<'w, Msg>(
                 scale,
                 size,
                 alpha,
+                modal_scroll_id(resolved_id),
                 path,
             );
         }
@@ -2256,31 +2261,32 @@ fn draw_widgets_impl<'w, Msg>(
             confirm_label,
             cancel_label,
             visible,
-            position,
             ..
         } => {
             if !*visible {
                 canvas.restore();
                 return;
             }
-            draw_dialog(DialogRenderInput {
-                canvas,
-                title,
-                message,
-                confirm_label,
-                cancel_label,
-                position: *position,
-                size,
-                focused_id,
-                confirm_focus_id: widget.dialog_action_focus_id(path, DialogAction::Confirm),
-                cancel_focus_id: widget.dialog_action_focus_id(path, DialogAction::Cancel),
-                font_cache,
-                text_cache,
-                theme,
-                fs,
-                swash,
-                scale,
-            });
+            if let Some(card) = DialogCard::get(taffy, node, Point::default()) {
+                let scroll = card.body.scroll(widget_states, resolved_id.unwrap());
+                draw_dialog(DialogRenderInput {
+                    canvas,
+                    taffy,
+                    node,
+                    card,
+                    scroll,
+                    title,
+                    message,
+                    confirm_label,
+                    cancel_label,
+                    size,
+                    focused_id,
+                    confirm_focus_id: widget.dialog_action_focus_id(path, DialogAction::Confirm),
+                    cancel_focus_id: widget.dialog_action_focus_id(path, DialogAction::Cancel),
+                    theme,
+                    renderer: image_cache.rich_text_renderer(),
+                });
+            }
         }
         Widget::Toast { .. } | Widget::ToastWith { .. } => {}
         Widget::FileTree { model, options, .. } => {
@@ -3704,57 +3710,37 @@ fn draw_modal<Msg>(
     scale: f32,
     size: (f32, f32),
     backdrop_alpha: u8,
+    scroll_id: u64,
     path: &mut Vec<usize>,
 ) {
-    let mut bp = Paint::default();
-    bp.set_color(Theme::alpha(SkiaColor::BLACK, backdrop_alpha));
-    bp.set_anti_alias(true);
-    canvas.draw_rect(SkiaRect::from_xywh(0.0, 0.0, size.0, size.1), &bp);
-
-    let ids = taffy.children(node).unwrap();
-    let child_layout = taffy.layout(ids[0]).unwrap();
-    let card = modal_card_rect(child_layout.size.height, size);
-    let card_w = card.width();
-    let card_h = card.height();
-    let card_x = card.left;
-    let card_y = card.top;
-
-    let mut card_p = Paint::default();
-    card_p.set_color(theme.surface);
-    card_p.set_anti_alias(true);
-    canvas.draw_rrect(
-        RRect::new_rect_xy(
-            SkiaRect::from_xywh(card_x, card_y, card_w, card_h),
-            theme.radius_md,
-            theme.radius_md,
-        ),
-        &card_p,
-    );
+    let Some(panel) = modal_viewport(taffy, node, Point::default()) else {
+        return;
+    };
+    let card = RRect::new_rect_xy(panel.rect, theme.radius_md, theme.radius_md);
+    draw_card_backdrop(canvas, size, backdrop_alpha);
+    canvas.draw_rrect(card, &card_fill(theme.surface));
 
     let mut shadow_p = Paint::default();
     shadow_p.set_style(paint::Style::Stroke);
     shadow_p.set_stroke_width(1.0);
     shadow_p.set_color(Theme::alpha(theme.on_surface, 20));
-    canvas.draw_rrect(
-        RRect::new_rect_xy(
-            SkiaRect::from_xywh(card_x, card_y, card_w, card_h),
-            theme.radius_md,
-            theme.radius_md,
-        ),
-        &shadow_p,
-    );
+    canvas.draw_rrect(card, &shadow_p);
 
+    let scroll = panel.scroll(widget_states, scroll_id);
+    let origin = panel.document_origin(scroll.offset_y);
     canvas.save();
-    canvas.translate((card_x, card_y));
+    canvas.clip_rrect(card, None, true);
+    canvas.save();
+    canvas.translate((origin.x, origin.y));
     path.push(0);
     draw_widgets_impl(
         canvas,
         taffy,
-        ids[0],
+        panel.document,
         child,
         fs,
         swash,
-        Point::new(mouse_pos.x - card_x, mouse_pos.y - card_y),
+        mouse_pos - origin,
         focus,
         shows_interaction_effects,
         input_states,
@@ -3770,170 +3756,181 @@ fn draw_modal<Msg>(
     );
     path.pop();
     canvas.restore();
+    draw_card_scrollbar(canvas, panel, &scroll, theme);
+    canvas.restore();
 }
 
 struct DialogRenderInput<'a> {
     canvas: &'a Canvas,
+    taffy: &'a TaffyTree<RutterContext>,
+    node: NodeId,
+    card: DialogCard,
+    scroll: crate::engine::widget_state::ScrollState,
     title: &'a str,
     message: &'a str,
     confirm_label: &'a str,
     cancel_label: &'a str,
-    position: DialogPosition,
     size: (f32, f32),
     focused_id: Option<u64>,
     confirm_focus_id: Option<u64>,
     cancel_focus_id: Option<u64>,
-    font_cache: &'a mut HashMap<(String, u32), Font>,
-    text_cache: &'a mut TextBufferCache,
     theme: &'a Theme,
-    fs: &'a mut FontSystem,
-    swash: &'a mut SwashCache,
-    scale: f32,
+    renderer: &'a RichTextRenderer,
 }
 
 fn draw_dialog(input: DialogRenderInput<'_>) {
     let DialogRenderInput {
         canvas,
+        taffy,
+        node,
+        card,
+        scroll,
         title,
         message,
         confirm_label,
         cancel_label,
-        position,
         size,
         focused_id,
         confirm_focus_id,
         cancel_focus_id,
-        font_cache,
-        text_cache,
         theme,
-        fs,
-        swash,
-        scale,
+        renderer,
     } = input;
-    let mut bp = Paint::default();
-    bp.set_color(Theme::alpha(SkiaColor::BLACK, 180));
-    bp.set_anti_alias(true);
-    canvas.draw_rect(SkiaRect::from_xywh(0.0, 0.0, size.0, size.1), &bp);
-
-    let card = dialog_card_rect(position, size);
-    let card_w = card.width();
-    let card_h = card.height();
-    let card_x = card.left;
-    let card_y = card.top;
-
-    let mut card_p = Paint::default();
-    card_p.set_color(theme.surface);
-    card_p.set_anti_alias(true);
-    canvas.draw_rrect(
-        RRect::new_rect_xy(
-            SkiaRect::from_xywh(card_x, card_y, card_w, card_h),
-            theme.radius_md,
-            theme.radius_md,
-        ),
-        &card_p,
+    draw_card_backdrop(canvas, size, 180);
+    let shape = RRect::new_rect_xy(card.rect, theme.radius_md, theme.radius_md);
+    canvas.draw_rrect(shape, &card_fill(theme.surface));
+    canvas.save();
+    canvas.clip_rrect(shape, None, true);
+    draw_dialog_body(
+        canvas, taffy, card.body, &scroll, title, message, theme, renderer,
     );
-
-    let tf = get_cached_font(font_cache, "sans-serif", 18.0);
-    let mut tp = Paint::default();
-    tp.set_color(theme.on_surface);
-    tp.set_anti_alias(true);
-    draw_single_line_text(canvas, title, (card_x + 24.0, card_y + 40.0), &tf, &tp);
-
-    text_cache.with_shaped(
-        fs,
-        TextShapeRequest::new(message, 14.0, 20.0)
-            .with_bounds(Some(card_w - 48.0), None)
-            .with_wrap(Wrap::WordOrGlyph),
-        |buffer, font_system| {
-            crate::render::pipeline::render_text_runs(
-                canvas,
-                buffer.layout_runs(),
-                Point::new(card_x + 24.0, card_y + 60.0),
-                Theme::alpha(theme.on_surface, 180),
-                font_system,
-                swash,
-                scale,
-            );
-        },
-    );
-
-    let mf = get_cached_font(font_cache, "sans-serif", 14.0);
-
-    let cancel_w = 100.0;
-    let confirm_w = 100.0;
-    let btn_h = 36.0;
-    let cancel_rect = SkiaRect::from_xywh(
-        card_x + card_w - 24.0 - confirm_w - 12.0 - cancel_w,
-        card_y + card_h - 24.0 - btn_h,
-        cancel_w,
-        btn_h,
-    );
-    let mut cancel_p = Paint::default();
-    cancel_p.set_color(Theme::alpha(theme.on_surface, 20));
-    cancel_p.set_anti_alias(true);
-    canvas.draw_rrect(
-        RRect::new_rect_xy(cancel_rect, theme.radius_sm, theme.radius_sm),
-        &cancel_p,
-    );
-    let mut cancel_tp = Paint::default();
-    cancel_tp.set_color(theme.on_surface);
-    cancel_tp.set_anti_alias(true);
-    let cw = measure_single_line_text(&mf, cancel_label, &cancel_tp);
-    draw_single_line_text(
-        canvas,
-        cancel_label,
+    let direction = node_layout_direction(taffy, node);
+    for (action, label, id, background, foreground, focus_color) in [
         (
-            cancel_rect.left + (cancel_w - cw) / 2.0,
-            cancel_rect.top + 24.0,
-        ),
-        &mf,
-        &cancel_tp,
-    );
-
-    let confirm_rect = SkiaRect::from_xywh(
-        card_x + card_w - 24.0 - confirm_w,
-        card_y + card_h - 24.0 - btn_h,
-        confirm_w,
-        btn_h,
-    );
-    let mut confirm_p = Paint::default();
-    confirm_p.set_color(theme.primary);
-    confirm_p.set_anti_alias(true);
-    canvas.draw_rrect(
-        RRect::new_rect_xy(confirm_rect, theme.radius_sm, theme.radius_sm),
-        &confirm_p,
-    );
-    if focused_id == cancel_focus_id {
-        draw_focus_outline_with_colors(
-            canvas,
-            cancel_rect,
-            theme.radius_sm,
+            DialogAction::Cancel,
+            cancel_label,
+            cancel_focus_id,
+            Theme::alpha(theme.on_surface, 20),
+            theme.on_surface,
             Theme::alpha(theme.on_surface, 180),
-            theme.surface,
-        );
-    }
-    let mut confirm_tp = Paint::default();
-    confirm_tp.set_color(theme.on_primary);
-    confirm_tp.set_anti_alias(true);
-    let cw2 = measure_single_line_text(&mf, confirm_label, &confirm_tp);
-    draw_single_line_text(
-        canvas,
-        confirm_label,
-        (
-            confirm_rect.left + (confirm_w - cw2) / 2.0,
-            confirm_rect.top + 24.0,
         ),
-        &mf,
-        &confirm_tp,
-    );
-    if focused_id == confirm_focus_id {
-        draw_focus_outline_with_colors(
-            canvas,
-            confirm_rect,
-            theme.radius_sm,
+        (
+            DialogAction::Confirm,
+            confirm_label,
+            confirm_focus_id,
             theme.primary,
-            theme.surface,
+            theme.on_primary,
+            theme.primary,
+        ),
+    ] {
+        let bounds = card.action(action);
+        if bounds.is_empty() {
+            continue;
+        }
+        canvas.draw_rrect(
+            RRect::new_rect_xy(bounds, theme.radius_sm, theme.radius_sm),
+            &card_fill(background),
         );
+        renderer.draw_single_line_aligned(
+            canvas,
+            label,
+            MESSAGE_SIZE,
+            bounds.with_inset((crate::spacing::SM, 0.0)),
+            foreground,
+            direction,
+            skia_safe::textlayout::TextAlign::Center,
+        );
+        if id.is_some() && id == focused_id {
+            draw_focus_outline_with_colors(
+                canvas,
+                bounds,
+                theme.radius_sm,
+                focus_color,
+                theme.surface,
+            );
+        }
+    }
+    canvas.restore();
+}
+
+fn draw_card_backdrop(canvas: &Canvas, size: (f32, f32), alpha: u8) {
+    let bounds = SkiaRect::from_xywh(0.0, 0.0, size.0, size.1);
+    canvas.draw_rect(bounds, &card_fill(Theme::alpha(SkiaColor::BLACK, alpha)));
+}
+
+fn card_fill(color: SkiaColor) -> Paint {
+    let mut fill = Paint::default();
+    fill.set_color(color);
+    fill.set_anti_alias(true);
+    fill
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_dialog_body(
+    canvas: &Canvas,
+    taffy: &TaffyTree<RutterContext>,
+    body: CardViewport,
+    scroll: &crate::engine::widget_state::ScrollState,
+    title: &str,
+    message: &str,
+    theme: &Theme,
+    renderer: &RichTextRenderer,
+) {
+    use crate::layout::overlay_card::frame;
+    let Some(document) = frame(taffy, body.document, body.document_origin(scroll.offset_y)) else {
+        return;
+    };
+    canvas.save();
+    canvas.clip_rect(body.rect, None, false);
+    let origin = Point::new(document.left, document.top);
+    let blocks = [
+        (title, TITLE_SIZE, theme.on_surface),
+        (message, MESSAGE_SIZE, Theme::alpha(theme.on_surface, 180)),
+    ];
+    for (index, (text, size, color)) in blocks
+        .into_iter()
+        .filter(|(text, _, _)| !text.is_empty())
+        .enumerate()
+    {
+        let Ok(node) = taffy.child_at_index(body.document, index) else {
+            continue;
+        };
+        let Some(rect) = frame(taffy, node, origin) else {
+            continue;
+        };
+        canvas.save();
+        canvas.translate((rect.left, rect.top));
+        renderer.draw_plain(
+            canvas,
+            text,
+            size,
+            (rect.width(), rect.height()),
+            color,
+            rich_text_node_direction(taffy, node),
+        );
+        canvas.restore();
+    }
+    draw_card_scrollbar(canvas, body, scroll, theme);
+    canvas.restore();
+}
+
+fn draw_card_scrollbar(
+    canvas: &Canvas,
+    body: CardViewport,
+    scroll: &crate::engine::widget_state::ScrollState,
+    theme: &Theme,
+) {
+    if let Some((top, height)) = body.thumb(scroll) {
+        canvas.save();
+        canvas.translate((body.rect.left, body.rect.top));
+        draw_virtual_scrollbar_bounds(
+            canvas,
+            (body.rect.width(), body.rect.height()),
+            top,
+            height,
+            theme,
+        );
+        canvas.restore();
     }
 }
 

@@ -18,6 +18,8 @@ struct Model {
     collection: u8,
     nested: bool,
     popover: bool,
+    dialog: bool,
+    modal: bool,
     shortcut_tooltip: bool,
     open: bool,
     overlay_scroll: bool,
@@ -229,7 +231,42 @@ impl AppLogic for ScrollApp {
         } else {
             content
         };
-        Widget::scroll_view(content, fixed(120.0)).with_id(10)
+        let page = Widget::scroll_view(content, fixed(120.0)).with_id(10);
+        if !model.dialog && !model.modal {
+            return page;
+        }
+        let overlay = if model.modal {
+            Widget::modal(
+                model.open,
+                column(vec![button(98), spacer(150.0), input().with_id(96)]),
+                Some(99),
+                Style::default(),
+            )
+        } else {
+            Widget::dialog(
+                "Salvar alterações",
+                "Revise os itens selecionados antes de confirmar. \
+                 Confira a lista de documentos e as alterações mais recentes. \
+                 Se precisar verificar alguma informação, volte à página anterior.",
+                "Salvar",
+                "Voltar",
+                model.open,
+                100,
+                99,
+                Some(99),
+                Style::default(),
+                Widget::Spacer {
+                    style: Style::default(),
+                },
+            )
+        };
+        Widget::Column {
+            children: vec![page, overlay.with_id(13)],
+            style: Style {
+                size: Size::percent(1.0),
+                ..Style::default()
+            },
+        }
     }
     fn update(model: &mut Model, message: u64, _: &mut arboard::Clipboard) {
         model.messages.push(message);
@@ -554,6 +591,105 @@ fn task61_overlay_focus_reveals_only_overlay_scroll_ancestors() {
     assert_eq!(runner.engine.input_states[&2].text(), "x");
     assert_eq!(runner.engine.app_state.messages, vec![20]);
     assert_eq!(offset(&runner, 10), body_offset);
+}
+
+#[test]
+fn overlay_card_dialog_wheel_and_keyboard_scroll_only_the_dialog_body() {
+    use crate::layout::overlay_card::DialogCard;
+
+    let mut runner = runner(Model {
+        dialog: true,
+        ..Model::default()
+    });
+    scroll(&mut runner, 10, 160.0);
+    let page_offset = offset(&runner, 10);
+    runner.engine.app_state.open = true;
+    runner.engine.layout_dirty = true;
+    publish(&mut runner);
+    let node = runner
+        .engine
+        .taffy
+        .child_at_index(runner.engine.last_root_node, 1)
+        .unwrap();
+    let card = DialogCard::get(&runner.engine.taffy, node, Point::default()).unwrap();
+    let center = card.body.rect.center();
+    runner.update_cursor_position(PhysicalPosition::new(
+        f64::from(center.x),
+        f64::from(center.y),
+    ));
+    runner.window_event(
+        &MemoryEventLoop::default(),
+        WindowId::from_raw(1),
+        WindowEvent::MouseWheel {
+            device_id: None,
+            delta: MouseScrollDelta::LineDelta(0.0, -1.0),
+            phase: winit::event::TouchPhase::Moved,
+        },
+    );
+    assert!(offset(&runner, 13) > 0.0);
+    assert_eq!(offset(&runner, 10), page_offset);
+    assert!(
+        runner
+            .engine
+            .runtime_caches
+            .viewport_geometry
+            .card_thumb_extents[&13]
+            < card.body.rect.height()
+    );
+    key(&mut runner, NamedKey::Home, false);
+    assert_eq!(offset(&runner, 13), 0.0);
+    key(&mut runner, NamedKey::End, false);
+    assert_eq!(
+        offset(&runner, 13),
+        runner.engine.widget_states[&13]
+            .as_scroll()
+            .unwrap()
+            .max_offset()
+    );
+    assert_eq!(offset(&runner, 10), page_offset);
+    click(
+        &mut runner,
+        f64::from(card.cancel.center_x()),
+        f64::from(card.cancel.center_y()),
+    );
+    assert_eq!(runner.engine.app_state.messages, vec![99]);
+}
+
+#[test]
+fn overlay_card_modal_tab_reveals_validated_input_without_scrolling_the_page() {
+    use crate::layout::overlay_card::{modal_scroll_id, modal_viewport};
+
+    let mut runner = runner(Model {
+        modal: true,
+        ..Model::default()
+    });
+    scroll(&mut runner, 10, 160.0);
+    let page_offset = offset(&runner, 10);
+    runner.engine.app_state.open = true;
+    runner.engine.layout_dirty = true;
+    publish(&mut runner);
+    assert_eq!(
+        runner.engine.focused_widget_id,
+        Some(button_focus(&runner, 98))
+    );
+    key(&mut runner, NamedKey::Tab, false);
+    assert_eq!(runner.engine.focused_widget_id, Some(96));
+    assert!(offset(&runner, modal_scroll_id(13)) > 0.0);
+    assert_eq!(offset(&runner, 10), page_offset);
+    let node = runner
+        .engine
+        .taffy
+        .child_at_index(runner.engine.last_root_node, 1)
+        .unwrap();
+    let panel = modal_viewport(&runner.engine.taffy, node, Point::default()).unwrap();
+    let field = runner.focused_input_rect.unwrap();
+    assert!(field.top >= panel.rect.top && field.bottom <= panel.rect.bottom);
+    click(
+        &mut runner,
+        f64::from(field.center_x()),
+        f64::from(field.center_y()),
+    );
+    assert_eq!(runner.engine.focused_widget_id, Some(96));
 }
 
 #[test]
