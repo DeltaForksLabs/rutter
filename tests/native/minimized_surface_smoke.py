@@ -1,4 +1,4 @@
-"""Bounded minimized-Settings/shared-OpenGL regression on owned Xvfb + FRAYM.
+"""Bounded minimized-Settings/shared-presentation regression on owned Xvfb + FRAYM.
 
 Build the library test executable separately; --test-binary never invokes Cargo.
 See MINIMIZED_SURFACE.md for exact commands, dependencies and evidence limits.
@@ -24,6 +24,8 @@ from native_popup_smoke import HEIGHT, WIDTH, PopupInput
 
 TEST = "engine::multi_runner::minimized_integration::native_minimized_settings_does_not_stall_shared_gl_runtime"
 TITLE = "Rutter minimized Settings"
+TERMINAL_APP_ID = "org.freedesktop.weston.wayland-terminal"
+BACKEND_NAMES = {"opengl": "OpenGl", "softbuffer": "CpuSoftbuffer", "vulkan": "Vulkan"}
 
 
 def private_environment(root):
@@ -31,7 +33,7 @@ def private_environment(root):
         "DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "WAYLAND_DEBUG", "XAUTHORITY",
         "SESSION_MANAGER", "XDG_SESSION_ID", "XDG_SESSION_TYPE", "XDG_SESSION_DESKTOP",
         "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "DESKTOP_AUTOSTART_ID", "LD_PRELOAD",
-        "WINIT_UNIX_BACKEND", "RUTTER_MINIMIZED_COMMAND",
+        "WINIT_UNIX_BACKEND", "RUTTER_MINIMIZED_COMMAND", "RUTTER_MINIMIZED_BACKEND",
     }
     env = {key: value for key, value in os.environ.items()
            if key not in excluded and not key.startswith(("DBUS_", "FRAYM_", "WLR_"))}
@@ -61,8 +63,12 @@ def ipc(path, request="state", arguments=None):
 
 
 def settings_window(state, window_id=None, minimized=None):
+    return window_state(state, "title", TITLE, window_id, minimized)
+
+
+def window_state(state, field, value, window_id=None, minimized=None):
     matches = [window for window in state["windows"]
-               if window.get("title") == TITLE and (window_id is None or window["id"] == window_id)]
+               if window.get(field) == value and (window_id is None or window["id"] == window_id)]
     if len(matches) != 1:
         return None
     window = matches[0]
@@ -83,18 +89,20 @@ def completed(trace, sequence):
     return int(publication), int(clicks), "" if draft == "-" else draft
 
 
-def validate_protocol(trace):
-    assert len(re.findall(r"get_layer_surface\(new id zwlr_layer_surface_v1", trace)) == 1, "expected one actual layer role"
-    assert len(re.findall(r"get_toplevel\(new id xdg_toplevel", trace)) == 1, "expected one ordinary Settings toplevel"
-    assert "MINIMIZED_READY OpenGl" in trace, "fixture must require OpenGL without fallback"
+def validate_protocol(trace, backend="opengl"):
     roles = re.findall(r"get_layer_surface\(new id zwlr_layer_surface_v1[#@]\d+, wl_surface[#@](\d+)", trace)
-    assert roles and re.search(rf"wl_surface[#@]{roles[0]}\.attach\(", trace), "panel never submitted a native buffer"
+    assert len(roles) == 1, "expected one actual layer role"
+    assert len(re.findall(r"get_toplevel\(new id xdg_toplevel", trace)) == 1, "expected one ordinary Settings toplevel"
+    assert f"MINIMIZED_READY {BACKEND_NAMES[backend]}" in trace.splitlines(), "fixture must require the selected backend"
     settings = re.findall(r"get_xdg_surface\(new id xdg_surface[#@]\d+, wl_surface[#@](\d+)\)", trace)
     assert len(settings) == 1, "expected one ordinary xdg surface"
+    assert re.search(r"xdg_toplevel[#@]\d+\.set_minimized\(", trace), "Settings did not request native minimization"
     for surface in (roles[0], settings[0]):
-        callback = re.search(rf"wl_surface[#@]{surface}\.frame\(", trace)
         attachment = re.search(rf"wl_surface[#@]{surface}\.attach\(", trace)
-        assert callback and attachment and callback.start() < attachment.start(), "request frame callback before first buffer submission"
+        assert attachment, "each native surface must submit a buffer"
+        if backend == "opengl":
+            callback = re.search(rf"wl_surface[#@]{surface}\.frame\(", trace)
+            assert callback and callback.start() < attachment.start(), "request frame callback before first EGL buffer submission"
     assert "error in client communication" not in trace.lower()
 
 
@@ -104,6 +112,17 @@ class Fixture:
 
     def trace(self):
         return (self.root / "fixture.log").read_text(errors="replace")
+
+    def wait_ready(self, backend):
+        def ready():
+            trace = self.trace()
+            status = self.process.poll()
+            if status is not None:
+                excerpt = "\n".join(trace.splitlines()[-40:])
+                raise RuntimeError(f"{backend} fixture exited {status} before readiness:\n{excerpt}")
+            return f"MINIMIZED_READY {BACKEND_NAMES[backend]}" in trace.splitlines()
+
+        wait_for(ready, f"both {backend} surfaces redraw", timeout=20)
 
     def native_input(self, clicks, draft):
         marker = f"MINIMIZED_INPUT {clicks} {draft or '-'}"
@@ -133,12 +152,36 @@ def click(host, x, y):
     host.move(WIDTH - 20, HEIGHT - 20)
 
 
-def exercise(host, root, env, binary, launch):
+def terminal_key_count(trace):
+    return len(re.findall(r"\bwl_keyboard[#@]\d+\.key\(", trace))
+
+
+def type_in_terminal(host, ipc_path, window_id, log):
+    def terminal():
+        return window_state(ipc(ipc_path), "app_id", TERMINAL_APP_ID, window_id, False)
+
+    window = terminal()
+    assert window, "unrelated terminal is not mapped"
+    geometry = window["geometry"]
+    host.move(geometry["x"] + geometry["width"] // 2,
+              geometry["y"] + geometry["height"] // 2)
+    host.button(True)
+    host.button(False)
+    wait_for(lambda: (current := terminal()) and current["focused"], "terminal takes native focus")
+    before = terminal_key_count(log.read_text(errors="replace"))
+    host.key("b")
+    wait_for(lambda: terminal_key_count(log.read_text(errors="replace")) >= before + 2,
+             "unrelated terminal receives native key press and release")
+
+
+def exercise(host, root, env, args, launch):
     client_env = dict(env, WAYLAND_DISPLAY=env["WAYLAND_DISPLAY"],
-                      WAYLAND_DEBUG="client", RUTTER_MINIMIZED_COMMAND=str(root / "command"))
-    client = launch("fixture", [binary, "--exact", TEST, "--ignored", "--nocapture", "--test-threads=1"], client_env)
+                      WAYLAND_DEBUG="client", RUTTER_MINIMIZED_COMMAND=str(root / "command"),
+                      RUTTER_MINIMIZED_BACKEND=args.backend)
+    client = launch("fixture", [args.test_binary.resolve(), "--exact", TEST, "--ignored",
+                                "--nocapture", "--test-threads=1"], client_env)
     fixture = Fixture(root, client)
-    wait_for(lambda: "MINIMIZED_READY OpenGl" in fixture.trace(), "both actual GL surfaces redraw", timeout=20)
+    fixture.wait_ready(args.backend)
     ipc_path = root / "fraym.sock"
     window = wait_for(lambda: settings_window(ipc(ipc_path), minimized=False), "ordinary Settings mapped")
     window_id = window["id"]
@@ -150,6 +193,33 @@ def exercise(host, root, env, binary, launch):
     def heading(geometry):
         return host.sample(geometry["x"] + 24, geometry["y"] + 24, 500, 30)
 
+    def activate_panel():
+        nonlocal clicks
+        before = host.sample(32, 16, 128, 24)
+        click(host, 120, 32)
+        clicks += 1
+        fixture.native_input(clicks, draft)
+        assert fixture.command(f"check {publication} {clicks} {draft or '-'}") == (publication, clicks, draft)
+        wait_for(lambda: host.sample(32, 16, 128, 24) != before,
+                 "native panel activation changes presented pixels", timeout=4)
+
+    terminal_id = None
+    if args.terminal:
+        launch("terminal", [args.terminal.resolve(), "--shell=/bin/cat"], dict(env, WAYLAND_DEBUG="client"))
+
+        def control(minimized):
+            return window_state(ipc(ipc_path), "app_id", TERMINAL_APP_ID, terminal_id, minimized)
+
+        terminal_id = wait_for(lambda: control(False), "unrelated terminal maps")["id"]
+        ipc(ipc_path, "minimize-window", {"id": terminal_id})
+        wait_for(lambda: control(True), "terminal control is minimized")
+        activate_panel()
+        assert control(True), "terminal was restored during the control activation"
+        ipc(ipc_path, "restore-window", {"id": terminal_id})
+        wait_for(lambda: control(False), "terminal control restores")
+        window = wait_for(lambda: settings_window(ipc(ipc_path), window_id, False), "Settings remains mapped")
+        print("PASS control: minimizing the unrelated terminal leaves the panel interactive", flush=True)
+
     for cycle in range(3):
         geometry = window["geometry"]
         old_heading = heading(geometry)
@@ -159,9 +229,17 @@ def exercise(host, root, env, binary, launch):
         draft += "a"
         fixture.native_input(clicks, draft)
         assert fixture.command(f"check {publication} {clicks} {draft}") == (publication, clicks, draft)
-        ipc(ipc_path, "minimize-window", {"id": window_id})
+        if cycle == 0:
+            assert fixture.command("minimize") == (publication, clicks, draft)
+        else:
+            ipc(ipc_path, "minimize-window", {"id": window_id})
         wait_for(lambda: settings_window(ipc(ipc_path), window_id, True), "FRAYM confirms Settings minimized", timeout=8)
         (root / f"minimized-{cycle}.json").write_text(json.dumps(ipc(ipc_path), indent=2))
+
+        if cycle == 0 and terminal_id is not None:
+            type_in_terminal(host, ipc_path, terminal_id, root / "terminal.log")
+            require_minimized()
+            print("PASS control: unrelated terminal receives native keyboard input while Settings stays minimized", flush=True)
 
         for _ in range(3):
             require_minimized()
@@ -169,13 +247,7 @@ def exercise(host, root, env, binary, launch):
             # ACK is after Settings' redraw returns, not before eglSwapBuffers.
             assert fixture.command(f"publish {publication}") == (publication, clicks, draft)
             require_minimized()
-            before = host.sample(32, 16, 128, 24)
-            click(host, 120, 32)
-            clicks += 1
-            fixture.native_input(clicks, draft)
-            assert fixture.command(f"check {publication} {clicks} {draft}") == (publication, clicks, draft)
-            wait_for(lambda: host.sample(32, 16, 128, 24) != before,
-                     "visible panel activation pixels change while Settings minimized", timeout=4)
+            activate_panel()
             require_minimized()
 
         ipc(ipc_path, "restore-window", {"id": window_id})
@@ -195,7 +267,7 @@ def exercise(host, root, env, binary, launch):
     draft += "a"
     fixture.native_input(clicks, draft)
     assert fixture.command(f"check {publication} {clicks} {draft}") == (publication, clicks, draft)
-    validate_protocol(fixture.trace())
+    validate_protocol(fixture.trace(), args.backend)
     assert len(re.findall(r"wl_pointer[#@]\d+\.button\(", fixture.trace())) >= 18
     (root / "command.pending").write_text(f"{fixture.sequence + 1} quit\n")
     (root / "command.pending").replace(root / "command")
@@ -246,7 +318,7 @@ def worker(args, root):
         wait_for(lambda: any(output["geometry"]["width"] == WIDTH and output["geometry"]["height"] == HEIGHT
                              and output["scale"] == 1 for output in ipc(root / "fraym.sock")["outputs"]),
                  "1x compositor output resized to private host")
-        exercise(host, root, env, args.test_binary.resolve(), launch)
+        exercise(host, root, env, args, launch)
     finally:
         if host:
             host.close()
@@ -277,13 +349,16 @@ def main():
     parser.add_argument("--fraym", type=Path, required=True)
     parser.add_argument("--xvfb", type=Path, required=True)
     parser.add_argument("--test-binary", type=Path, required=True)
+    parser.add_argument("--backend", choices=BACKEND_NAMES, default="opengl")
+    parser.add_argument("--terminal", type=Path, metavar="WESTON_TERMINAL",
+                        help="optional independent Wayland terminal for the focus/minimization control")
     parser.add_argument("--timeout", type=int, default=150)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 1 <= args.timeout <= 300:
         parser.error("--timeout must be between 1 and 300 seconds")
-    for binary in (args.fraym, args.xvfb, args.test_binary):
+    for binary in filter(None, (args.fraym, args.xvfb, args.test_binary, args.terminal)):
         if not binary.is_file() or not os.access(binary, os.X_OK):
             parser.error(f"expected executable file: {binary}")
     if args.worker:

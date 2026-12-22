@@ -2021,6 +2021,11 @@ impl<A: AppLogic + 'static> RutterRunner<A> {
         self.engine.window.as_deref()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn native_backend_for_test(&self) -> Option<BackendType> {
+        self.engine.backend_type()
+    }
+
     pub(crate) fn resume_surface_with_setup<E>(
         &mut self,
         event_loop: &dyn ActiveEventLoop,

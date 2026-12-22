@@ -1,5 +1,33 @@
 # Development Log
 
+## [2026-12-22T11:48:08-03:00] - Prepare Native Minimization Coverage Commit - 0.60.2
+
+**Context:** Package the expanded Wayland minimization regression in a new commit at the user's request.
+
+**Challenge:** Synchronize release metadata without changing dependency resolution or implying acceptance on untested backends and sessions.
+
+**Decision:** Bump the patch version without changing the production presentation policy or the public API. Keep `.gitignore` and the locally renamed `[DONE]_` issue out of the commit; the report still documents the remaining validation limits.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, this log, and the native test and documentation files recorded below.
+
+**Validation:** Locked/offline Cargo metadata resolved Rutter 0.60.2 for Linux and FreeBSD. Package formatting, Python syntax compilation, and Git whitespace checks passed. The prior regression validation is recorded below. Tests were not rerun for the version bump, at the user's request for this commit only.
+
+## [2026-12-22T11:34:39-03:00] - Expand Native Minimized-Wayland Acceptance - Unreleased
+
+**Context:** Revalidate the existing nonblocking Wayland EGL presentation fix on current Rutter and expand the native regression beyond the original OpenGL-only fixture.
+
+**Challenge:** Confirm actual composited input and presentation on an isolated Wayland session, not just successful redraw dispatch or an inherited renderer fallback.
+
+**Decision:** Keep the production swap policy unchanged. Require the selected backend for both surfaces, start the first minimize cycle via the real xdg-toplevel request, and keep compositor IPC minimize/restore tests for the other cycles. An opt-in independent Weston Terminal checks both minimizing an unrelated client and focusing/typing into it while Settings stays minimized. Report an early fixture exit with the backend initialization diagnostic instead of timing out.
+
+**Files Changed:** `src/engine/multi_runner/minimized_integration.rs`, the test-only backend accessor in `src/engine/runner.rs`, `tests/native/minimized_surface_smoke.py`, `tests/native/test_minimized_surface_smoke.py`, and `tests/native/MINIMIZED_SURFACE.md`.
+
+**Validation:** Built FRAYM 0.5.5 at `44f8f0585450f0bcbcaaa9a71eb5e35c94fb7fa2` using `cargo +stable build --locked --offline --bin fraym` in a clean temporary archive. The Rutter 0.60.1 fixture was built from `3f3ed09` plus these test changes with locked/offline all-feature Cargo options. `python3 -m unittest discover -s tests/native -p test_minimized_surface_smoke.py -v` passed 8 tests; `cargo +stable test -p rutter --lib --all-features --locked --offline gl::tests -- --test-threads=1` passed 14; the `engine::multi_runner` filter passed 74 (10 ignored). All-target/all-feature Clippy with `-D warnings`, package formatting, and whitespace checks passed.
+
+**Native evidence:** `tests/native/minimized_surface_smoke.py` passed three cycles per backend on private Xvfb/FRAYM with `--backend opengl --terminal /usr/bin/weston-terminal` and independently with `--backend softbuffer`. Each run captured `xdg_toplevel.set_minimized`, nine publications and nine panel activations while Settings remained minimized, stable Settings identity, and the final draft `aaaa`. OpenGL also passed both unrelated-terminal controls. Artifacts: `/tmp/opencode/rutter-minimized-t7em13op` (OpenGL), `/tmp/opencode/rutter-minimized-67ge1csu` (Softbuffer). `--backend vulkan` with `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` failed explicitly before any minimize cycle because Skia could not create its Vulkan direct context; artifacts `/tmp/opencode/rutter-minimized-mvmd_ac9`. Tested binary SHA-256: FRAYM `8285c098c92dfb78f7f5e1c27bbf622b69a69a9bb61fa97eaae05c7e438f1fa9`; Rutter fixture `fcf98ef5d164baf3e7ef81c76572a567fcbe96c91f8f6a94fe4b88612bc76edb`.
+
+**Limits:** Quasar's pinned Rutter revision `742091c` already contains `3a83112`, but Quasar was not rebuilt or tested in the intended hardware session. Delayed popup-grab recovery, hide/show or occlusion, titlebar-button input, and non-Linux acceptance were not exercised. The full suite was not rerun for this test-only change. No production rendering, dependency, version, lockfile, or installed binary changes.
+
 ## [2026-12-22T02:01:04-03:00] - Prepare Content-Sized Overlay Commit - 0.60.1
 
 **Context:** Package the modal and dialog card sizing fix in a new patch commit.

@@ -132,7 +132,11 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.60.1.** Modal and dialog cards size to their content.
+**Current version: 0.60.2.** Expanded the [native minimization regression](tests/native/MINIMIZED_SURFACE.md)
+for Wayland client requests and independent input. OpenGL and Softbuffer passed
+on nested FRAYM; production presentation policy is unchanged.
+
+**Version 0.60.1** sized modal and dialog cards to their content.
 In short windows, dialog text scrolls without moving the action buttons.
 Existing constructors are unchanged.
 

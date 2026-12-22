@@ -1,4 +1,4 @@
-# Minimized Settings / shared OpenGL native regression
+# Minimized Settings / shared native presentation regression
 
 ## Presentation policy
 
@@ -31,18 +31,26 @@ under `/tmp/opencode/rutter-minimized-*`; `--keep` retains successful runs too.
 
 From the repository root, build once and choose the executable printed by Cargo
 (the `rutter-<hash>` **library test**, not a `.d` file or example). Set
-`RUTTER_TEST_BINARY` to that executable's absolute path before the native command.
+`RUTTER_TEST_BINARY` to that executable's absolute path, and set `FRAYM_BINARY`
+and `XVFB_BINARY` to the compositor and X server executables.
 Do not run this build concurrently with other compilation or validation:
 
 ```sh
 CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked --offline --lib --no-run
 python3 -m unittest discover -s tests/native -p 'test_minimized_surface_smoke.py' -v
 python3 tests/native/minimized_surface_smoke.py \
-  --fraym /home/p_daniel/Labs/Isolated_Environment/rustLang@Projects/fraym_compositor/target/debug/fraym \
-  --xvfb /tmp/opencode/graphics-tools/usr/bin/Xvfb \
+  --fraym "$FRAYM_BINARY" \
+  --xvfb "$XVFB_BINARY" \
   --test-binary "$RUTTER_TEST_BINARY" \
+  --terminal "$(command -v weston-terminal)" \
   --keep
 ```
+
+Omit `--terminal` if Weston Terminal is not installed. OpenGL is the default.
+Use `--backend softbuffer` or `--backend vulkan` for separate backend runs;
+run each invocation sequentially. The fixture requires the requested backend
+for both surfaces and reports startup failure without falling back to another
+renderer. Use `VK_DRIVER_FILES` to select a known Vulkan ICD if needed.
 
 Use Cargo's actual executable path (including any custom target directory). If
 the locally extracted graphics tools require their shared
@@ -69,19 +77,22 @@ fallback: keyboard shortcuts alone would not establish actual minimized state.
 ## What a passing run proves
 
 One `MultiWindowRunner` owns an ordinary Settings xdg-toplevel and an independent
-64px top layer panel. OpenGL is required before creation, without backend probing
-or fallback. Protocol assertions require exactly those two native roles and a
-submitted panel buffer. The driver uses three minimize/restore cycles and checks:
+64px top layer panel. Protocol assertions require exactly those two native roles
+and a submitted buffer from each surface. With OpenGL they also require frame
+callbacks before the first EGL buffer submission. The driver uses three
+minimize/restore cycles and checks:
 
 1. Native XTest keyboard input edits the Settings draft before minimizing.
-2. FRAYM confirms that the exact Settings window ID is minimized.
+2. FRAYM confirms that the exact Settings window ID is minimized. The first cycle
+   requires the client to emit `xdg_toplevel.set_minimized`; the other two use
+   compositor IPC. Restoration uses IPC in every cycle.
 3. Three monotonically increasing model publications per cycle redraw Settings
    **first**, then the visible panel. The fixture explicitly routes redraw events
    through the real runner because compositor-scheduled frame callbacks may stop
    while minimized. Both windows must retain positive surface sizes. The
    `MINIMIZED_DONE` marker is emitted only after both redraw calls return without
    a fatal error: with the current nonzero-size engine path, this is after
-   `GraphicsBackend::end_frame`, including the real EGL swap.
+   `GraphicsBackend::end_frame`, including the real EGL swap in the OpenGL run.
 4. After every publication, native pointer input activates the visible panel.
    A native-input marker, the canonical click count, Wayland button events, and
    changed background pixels away from text/cursor establish actual interaction
@@ -96,13 +107,18 @@ updates cannot satisfy its changed-pixel assertion. Input completion is awaited
 before sending a state-check command, avoiding ordering assumptions between the
 X server and the command-file polling. Command files are atomically replaced.
 
+With `--terminal`, the harness also minimizes a separate Wayland terminal and
+checks that the panel still responds and repaints. It restores the same terminal,
+then confirms that it receives a native focus change and keyboard events while
+Settings remains minimized.
+
 ## Coverage limits and UI review
 
-This is Linux software-EGL native acceptance only when actually run; neither the
-driver contract unit tests nor code inspection establishes native acceptance.
-It exercises real minimize/restore through compositor IPC, rather than a
-titlebar minimize click or `xdg_toplevel.set_minimized`. It does not measure
-physical display presentation or timing and is not cross-platform acceptance.
+This tests Linux native presentation on the backend actually selected and
+initialized; driver contract tests do not establish native acceptance. The
+client-side request exercises `xdg_toplevel.set_minimized`, not a titlebar
+click. It does not measure physical display presentation or timing and is not
+cross-platform acceptance.
 Forced redraw delivery intentionally tests bounded swap completion even if a
 compositor would otherwise suppress minimized-window redraw scheduling.
 
@@ -112,6 +128,6 @@ small fixed test interfaces, with no popup or scrolling requirement. The native
 driver uses one 1600×1200, 1x output and the default theme. Narrow/short layouts,
 both themes, localized/error/disabled states, fractional/2x scales, accessibility
 and manual visual review are not covered by this regression. The fixture does
-not run Quasar itself, an unrelated terminal control, delayed popup grabs or
-CPU/Vulkan minimization tests. See `decisions/DEVLOG.md` for commands actually
-run and the negative control using the previous blocking swap policy.
+not run Quasar itself, exercise delayed popup grabs, or test ordinary hide/show
+and occlusion. See `decisions/DEVLOG.md` for backends actually tested, commands,
+and the historical negative control using the blocking swap policy.

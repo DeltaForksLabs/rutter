@@ -1,4 +1,4 @@
-//! Owned-compositor regression for minimized GL swaps blocking sibling surfaces.
+//! Owned-compositor regression for minimized swaps blocking sibling surfaces.
 //! Run only through tests/native/minimized_surface_smoke.py (external watchdog).
 use super::*;
 use crate::{InputState, LayerAnchors, LayerExclusiveZone, LayerShellConfig, Widget, spacing};
@@ -119,6 +119,7 @@ impl MultiWindowAppLogic for App {
 
 struct Probe {
     runtime: MultiWindowRunner<App>,
+    backend: BackendType,
     command_path: PathBuf,
     last_command: u64,
     deadline: Instant,
@@ -154,6 +155,13 @@ impl Probe {
         }
         assert_eq!(sequence, self.last_command + 1);
         match fields[1] {
+            "minimize" => {
+                assert_eq!(fields.len(), 2);
+                self.runtime.surface_runners[&SETTINGS]
+                    .native_window()
+                    .unwrap()
+                    .set_minimized(true);
+            }
             "publish" => {
                 assert_eq!(fields.len(), 3);
                 let commands = self
@@ -176,7 +184,8 @@ impl Probe {
                     self.runtime.canonical_state.clicks,
                     fields[3].parse::<u64>().unwrap()
                 );
-                assert_eq!(self.runtime.canonical_state.draft, fields[4]);
+                let expected_draft = if fields[4] == "-" { "" } else { fields[4] };
+                assert_eq!(self.runtime.canonical_state.draft, expected_draft);
                 assert!(self.native_panel_presses >= self.runtime.canonical_state.clicks);
             }
             "quit" => {
@@ -187,7 +196,7 @@ impl Probe {
             unknown => panic!("unknown minimized fixture command: {unknown}"),
         }
         // Force the real runner's redraw path even when the compositor withholds
-        // frame callbacks. Settings first: a blocked EGL swap must prevent ACK.
+        // frame callbacks. Settings first: a blocked present must prevent ACK.
         // Only redraws are injected here; pointer/keyboard input is always native.
         for surface in [SETTINGS, PANEL] {
             let native = self.runtime.routes.native_for(surface).unwrap();
@@ -224,11 +233,9 @@ impl ApplicationHandler for Probe {
         assert!(event_loop.layer_shell_version().is_some());
         self.runtime.can_create_surfaces(event_loop);
         self.healthy();
-        assert_eq!(
-            self.runtime.backend_preference.retained,
-            Some(BackendType::OpenGl)
-        );
+        assert_eq!(self.runtime.backend_preference.retained, Some(self.backend));
         for (surface, runner) in &self.runtime.surface_runners {
+            assert_eq!(runner.native_backend_for_test(), Some(self.backend));
             assert_eq!(
                 runner
                     .native_window()
@@ -296,7 +303,7 @@ impl ApplicationHandler for Probe {
         self.healthy();
         if !self.ready && self.frames.len() == 2 {
             self.ready = true;
-            println!("MINIMIZED_READY OpenGl");
+            println!("MINIMIZED_READY {:?}", self.backend);
             std::io::stdout().flush().unwrap();
         }
         if self.ready {
@@ -314,6 +321,12 @@ fn native_minimized_settings_does_not_stall_shared_gl_runtime() {
     let command_path = PathBuf::from(
         std::env::var_os("RUTTER_MINIMIZED_COMMAND").expect("owned driver command path"),
     );
+    let backend = match std::env::var("RUTTER_MINIMIZED_BACKEND").as_deref() {
+        Ok("opengl") | Err(std::env::VarError::NotPresent) => BackendType::OpenGl,
+        Ok("softbuffer") => BackendType::CpuSoftbuffer,
+        Ok("vulkan") => BackendType::Vulkan,
+        other => panic!("unsupported minimized fixture backend: {other:?}"),
+    };
     let layer = LayerShellConfig::new(
         "rutter-minimized-panel",
         LayerAnchors::TOP | LayerAnchors::LEFT | LayerAnchors::RIGHT,
@@ -339,7 +352,7 @@ fn native_minimized_settings_does_not_stall_shared_gl_runtime() {
         requests,
     )
     .unwrap();
-    runtime.backend_preference.retained = Some(BackendType::OpenGl);
+    runtime.backend_preference.retained = Some(backend);
     let mut builder = EventLoop::builder();
     builder.with_wayland().with_any_thread(true);
     builder
@@ -347,6 +360,7 @@ fn native_minimized_settings_does_not_stall_shared_gl_runtime() {
         .unwrap()
         .run_app(Probe {
             runtime,
+            backend,
             command_path,
             last_command: 0,
             deadline: Instant::now() + Duration::from_secs(90),
