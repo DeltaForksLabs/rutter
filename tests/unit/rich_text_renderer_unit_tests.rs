@@ -18,6 +18,54 @@ fn owned_content() -> OwnedRichTextSpec {
 }
 
 #[test]
+fn prepared_font_collection_preserves_metrics_and_painted_pixels() {
+    fn raster(renderer: &RichTextRenderer, direction: RichTextDirection) -> Vec<Color> {
+        let mut surface = surfaces::raster_n32_premul((240, 60)).unwrap();
+        let canvas = surface.canvas();
+        canvas.clear(Color::WHITE);
+        renderer.draw_plain(
+            canvas,
+            "19:30 • 東京 القاهرة",
+            20.0,
+            (240.0, 60.0),
+            Color::BLACK,
+            direction,
+        );
+        let view = surface.peek_pixels().unwrap();
+        let pixels: Vec<_> = (0..60)
+            .flat_map(|y| (0..240).map(move |x| (x, y)))
+            .map(|point| view.get_color(point))
+            .collect();
+        assert!(pixels.iter().any(|&color| color != Color::WHITE));
+        pixels
+    }
+
+    let fonts = std::thread::spawn(PreparedPopupFonts::prepare)
+        .join()
+        .expect("font preparation worker panicked")
+        .expect("unique font collection can be transferred");
+    let warm = RichTextRenderer::with_prepared_popup_fonts(Some(fonts));
+    let cold = RichTextRenderer::new();
+    for direction in [
+        RichTextDirection::LeftToRight,
+        RichTextDirection::RightToLeft,
+    ] {
+        let measure = |renderer: &RichTextRenderer| {
+            renderer.measure_plain(
+                "19:30 • 東京 القاهرة",
+                20.0,
+                RichTextWidth::Definite(240.0),
+                direction,
+            )
+        };
+        let (warm_metrics, cold_metrics) = (measure(&warm), measure(&cold));
+        assert_eq!(warm_metrics.width, cold_metrics.width);
+        assert_eq!(warm_metrics.height, cold_metrics.height);
+        assert_eq!(raster(&warm, direction), raster(&cold, direction));
+    }
+}
+
+#[test]
 #[ignore = "manual raster CPU profiling probe; no display required or timing assertions"]
 fn rich_paragraph_cpu_profile() {
     use std::{hint::black_box, time::Instant};

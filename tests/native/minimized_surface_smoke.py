@@ -5,6 +5,7 @@ See MINIMIZED_SURFACE.md for exact commands, dependencies and evidence limits.
 """
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -275,7 +276,8 @@ def exercise(host, root, env, args, launch):
     assert "MINIMIZED_EXIT" in fixture.trace(), fixture.trace()
 
 
-def worker(args, root):
+@contextmanager
+def owned_fraym_session(root, fraym, xvfb):
     children, host = [], None
     for directory in (root / "home", root / "runtime"):
         directory.mkdir(mode=0o700)
@@ -295,13 +297,13 @@ def worker(args, root):
         env["DISPLAY"] = display
         subprocess.run(["xauth", "-f", env["XAUTHORITY"], "add", display, ".", secrets.token_hex(16)],
                        env=env, check=True, timeout=5, stdout=subprocess.DEVNULL)
-        launch("xvfb", [args.xvfb.resolve(), display, "-screen", "0", f"{WIDTH}x{HEIGHT}x24",
+        launch("xvfb", [xvfb.resolve(), display, "-screen", "0", f"{WIDTH}x{HEIGHT}x24",
                         "-nolisten", "tcp", "-auth", env["XAUTHORITY"], "-noreset"], env)
         wait_for(lambda: Path(f"/tmp/.X11-unix/X{number}").exists(), "owned authenticated Xvfb")
         config = root / "fraym.toml"
         config.write_text("[dpms]\nenabled = false\n[layout]\nouter_gap = 0\ninner_gap = 0\nborder_width = 0\n")
         compositor_env = dict(env, FRAYM_CONFIG=str(config), FRAYM_SOCKET=str(root / "fraym.sock"))
-        compositor = launch("fraym", [args.fraym.resolve(), "--nested"], compositor_env)
+        compositor = launch("fraym", [fraym.resolve(), "--nested"], compositor_env)
         wait_for(lambda: (root / "fraym.sock").is_socket(), "owned FRAYM IPC")
         wayland = wait_for(lambda: re.search(r"Socket Wayland: (\S+)", (root / "fraym.log").read_text(errors="replace")),
                            "owned FRAYM Wayland socket")[1]
@@ -318,12 +320,17 @@ def worker(args, root):
         wait_for(lambda: any(output["geometry"]["width"] == WIDTH and output["geometry"]["height"] == HEIGHT
                              and output["scale"] == 1 for output in ipc(root / "fraym.sock")["outputs"]),
                  "1x compositor output resized to private host")
-        exercise(host, root, env, args, launch)
+        yield host, env, launch
     finally:
         if host:
             host.close()
         for child in reversed(children):
             stop(child)
+
+
+def worker(args, root):
+    with owned_fraym_session(root, args.fraym, args.xvfb) as (host, env, launch):
+        exercise(host, root, env, args, launch)
 
 
 def supervise(command, timeout):

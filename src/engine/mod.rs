@@ -2361,6 +2361,15 @@ impl<A: AppLogic> RutterEngine<A> {
         font_system: Rc<RefCell<FontSystem>>,
         surface_config: SurfaceConfig,
     ) -> Result<Self, RutterRunError> {
+        Self::with_popup_fonts(app_state, font_system, surface_config, None)
+    }
+
+    pub(crate) fn with_popup_fonts(
+        app_state: A::State,
+        font_system: Rc<RefCell<FontSystem>>,
+        surface_config: SurfaceConfig,
+        prepared: Option<crate::render::rich_text::PreparedPopupFonts>,
+    ) -> Result<Self, RutterRunError> {
         let mut taffy = TaffyTree::new();
         let root = taffy.new_leaf(Style::default()).unwrap();
         Ok(Self {
@@ -2372,7 +2381,7 @@ impl<A: AppLogic> RutterEngine<A> {
             swash_cache: SwashCache::new(),
             font_cache: HashMap::new(),
             text_cache: TextBufferCache::with_limits(A::text_shape_cache_limits()),
-            image_cache: ImageRenderCache::default(),
+            image_cache: ImageRenderCache::with_prepared_popup_fonts(prepared),
             layout_tree: SyncedLayoutTree::placeholder(root),
             runtime_caches: WidgetRuntimeCaches::default(),
             runtime_cache_scratch: WidgetRuntimeCaches::default(),

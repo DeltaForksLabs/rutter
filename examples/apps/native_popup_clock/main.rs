@@ -170,9 +170,12 @@ impl MultiWindowAppLogic for ClockCalendar {
     ) -> Vec<SurfaceCommand> {
         match message {
             Message::Toggle if state.popup_open => vec![SurfaceCommand::Close(CLOCK_POPUP)],
-            Message::Toggle => vec![SurfaceCommand::Open(
-                popup_request(state.direction).expect("fixed clock popup geometry is valid"),
-            )],
+            Message::Toggle => {
+                let request =
+                    popup_request(state.direction).expect("fixed clock popup geometry is valid");
+                trace_open_request();
+                vec![SurfaceCommand::Open(request)]
+            }
             Message::Close => vec![SurfaceCommand::Close(CLOCK_POPUP)],
             Message::Navigate(month) => {
                 state.month = month;
@@ -183,6 +186,15 @@ impl MultiWindowAppLogic for ClockCalendar {
                 Vec::new()
             }
         }
+    }
+}
+
+fn trace_open_request() {
+    if std::env::var_os("RUTTER_POPUP_LATENCY").is_some() {
+        // The private X11 observer records samples in the same clock domain.
+        let epoch = std::time::SystemTime::UNIX_EPOCH;
+        let timestamp = epoch.elapsed().expect("benchmark requires the Unix epoch");
+        eprintln!("RUTTER_POPUP_OPEN_NS {}", timestamp.as_nanos());
     }
 }
 

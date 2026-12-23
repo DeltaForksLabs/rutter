@@ -387,7 +387,7 @@ fn suspended_visibility_updates_are_persisted_for_native_resume() {
     runtime.surface_runners.insert(
         surface,
         runtime
-            .build_surface_runner(&SurfaceRequest::new(surface, WindowConfig::default()))
+            .build_surface_runner(&SurfaceRequest::new(surface, WindowConfig::default()), None)
             .unwrap(),
     );
 
@@ -414,7 +414,7 @@ fn suspended_redraw_requests_are_safe_and_unknown_targets_are_rejected() {
     runtime.surface_runners.insert(
         surface,
         runtime
-            .build_surface_runner(&SurfaceRequest::new(surface, WindowConfig::default()))
+            .build_surface_runner(&SurfaceRequest::new(surface, WindowConfig::default()), None)
             .unwrap(),
     );
 
@@ -439,7 +439,7 @@ fn external_delivery_uses_normal_update_and_commands_but_skips_retired_surfaces(
     runtime.surface_runners.insert(
         surface,
         runtime
-            .build_surface_runner(&SurfaceRequest::new(surface, WindowConfig::default()))
+            .build_surface_runner(&SurfaceRequest::new(surface, WindowConfig::default()), None)
             .unwrap(),
     );
 

@@ -1,5 +1,50 @@
 # Development Log
 
+## [2026-12-23T02:33:55-03:00] - Prewarm Native Wayland Panel Popup Fonts - Unreleased
+
+**Context:** Bring the successful popup font prewarm prototype into the runtime for native arbitrary-content popups from visible Wayland panels and layer surfaces.
+
+**Challenge:** The prototype moved about 119 ms of work before the click, but did it on the UI thread. A native grab must still use the original input event, and a live renderer cannot share mutable text or image caches with other surfaces.
+
+**Alternatives:** Doing the preparation on the event-loop idle callback is simpler but can delay the next input. Retaining a hidden popup would alter the native lifetime and consume graphics resources. Neither is used.
+
+**Decision:** Start at most one speculative CPU font preparation per runner once it has a visible Wayland panel or layer surface and no arbitrary popup. Transfer only a uniquely owned Skia font collection with Skia's checked send wrapper. Take it once with `try_recv`; pending, unavailable, and failed preparation leave the existing cold path in place. Create the popup, layout, cache and GPU resources normally and replenish the spare separately. No changes to role, grab, focus, first buffer, or public API.
+
+**Files Changed:** `src/engine/multi_runner/{popup_fonts,startup}.rs`, `src/engine/{mod,multi_runner}.rs`, `src/render/{rich_text,image_cache}.rs`, the multi-runner and rich-text unit tests, and `docs/NATIVE_POPUPS.md`.
+
+**Validation:** The two `popup_fonts` unit tests and the prepared/cold text metrics and raster comparison passed. `cargo +stable test -p rutter --all-targets --all-features --locked --offline`: 1,746 passed, 44 ignored. All-target/all-feature Clippy with `-D warnings`, package formatting, 14 existing Python driver tests and `git diff --check` passed. The current all-feature library fixture also passed the OpenGL minimization smoke's three cycles and both Weston Terminal controls (`/tmp/opencode/rutter-minimized-nrq8t2pq`).
+
+**Native measurement:** Built the current tree and `56e5cdc` under the same locked/offline optimized release profile overrides as the popup timing benchmark, with identical example instrumentation and temporary font-path diagnostics. Discarded the first comparison when hashes revealed that the shared release cache had reused the baseline binary; cleared only Rutter's scratch release artifacts and verified distinct binaries and the worker diagnostic before restarting. On private Xvfb/FRAYM 0.5.5 with software EGL, `popup_latency.py --processes 3 --opens 9 --keep` measured 24 reopens each: request-to-visible median **409.41 → 295.65 ms** (−113.76 ms, −27.8%), p95 **435.33 → 307.23 ms**. Injected button press to visible median was **433.56 → 313.93 ms**. All 27 openings in the new binary consumed warmed collections; worker preparation took 112.84 ms median. With a separate scratch-only four-second worker delay, both native openings used the cold path and drew visible content before the worker completed (382.05 and 405.54 ms from request).
+
+**Limits:** Pixel readback from nested FRAYM is not physical presentation timing; the compositor did not advertise `wp_presentation`. Quasar, hardware, and non-Linux sessions were not exercised. Artifacts: `/tmp/opencode/rutter-popup-latency-ugzgw4zo` (normal), `/tmp/opencode/rutter-popup-latency-ylxci_zz` (delayed), `/tmp/opencode/rutter-native-popup-prewarm.06AHne` (isolated builds and driver). No changes to version, dependencies, lockfile or generated files.
+
+**Commit preparation:** Recorded the completed Rutter scope in the ignored local popup-font report and documented separate Cargo target directories and distinct executable hashes for before/after builds. Rechecked the three focused Rust regressions, all 14 native-driver unit tests, all-target/all-feature Clippy with `-D warnings`, formatting, and whitespace.
+
+## [2026-12-22T11:58:50-03:00] - Measure Native Popup Content Visibility - Unreleased
+
+**Context:** Follow up the redundant font initialization fix with a native before/after measurement of the existing clock popup.
+
+**Challenge:** Separate the application request from input delivery and distinguish the first content visible on the nested output from a configure, clear buffer or swap acknowledgement.
+
+**Decision:** Add opt-in request timestamps to the unchanged clock example and use private X11 readback of the nested FRAYM output to bracket the first visible clock ink. Require native popup geometry, layer ownership, grab, the same OpenGL backend and real dismissal on every open. Compare the exact parent and fix revisions with the same example instrumentation and profile; alternate process order and separate first opens from reopens.
+
+**Files Changed:** `examples/apps/native_popup_clock/main.rs`, shared owned-FRAYM startup in `tests/native/minimized_surface_smoke.py`, and new `tests/native/{popup_latency.py,test_popup_latency.py,POPUP_LATENCY.md}`.
+
+**Validation:** `python3 -m unittest discover -s tests/native -p 'test*.py' -v` passed 14 tests. On 0.60.2, `cargo +stable test -p rutter --example native_popup_clock --all-features --locked --offline` passed all three example tests, and the corresponding `cargo +stable clippy` command passed with `-D warnings`. Python syntax compilation, `cargo +stable fmt -p rutter -- --check` and `git diff --check` passed. Re-ran `tests/native/minimized_surface_smoke.py` with the previously compiled minimization fixture and the shared session setup: OpenGL passed all three cycles and both Weston Terminal controls (`/tmp/opencode/rutter-minimized-yi7t3_yw`). Verified the temporary archives against the historical lockfiles and identical example and backend diagnostics. Built both with Rust 1.95.0 using `cargo +stable build --release --locked --offline --example native_popup_clock` and the identical profile overrides in `tests/native/POPUP_LATENCY.md`.
+
+**Native measurements:** Ran `python3 tests/native/popup_latency.py --fraym … --xvfb … --before … --after … --processes 3 --opens 9 --keep` once, with three fresh processes per revision and eight reopens per process. Both binaries ran sequentially on the same 1600×1200/1× private Xvfb/FRAYM 0.5.5 session (`44f8f05`, Linux x86_64, software OpenGL, FRAYM renderer llvmpipe LLVM 20.1.2). All 54 native layer-parented popups configured, grabbed input, showed clock text and were dismissed via outside clicks. Statistics use the **upper bounds** of the request-to-visible intervals:
+
+| Open | Revision | n | Min (ms) | Median (ms) | p95 (ms) | Max (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| First in process | `4fd65d6` | 3 | 353.52 | 369.24 | — | 426.47 |
+| First in process | `642df35` | 3 | 334.53 | 342.22 | — | 360.06 |
+| Reopen | `4fd65d6` | 24 | 352.25 | 394.02 | 424.96 | 428.59 |
+| Reopen | `642df35` | 24 | 347.66 | 368.68 | 412.88 | 414.57 |
+
+The reopen upper-bound median fell by 25.34 ms (6.4%); the three pairs of process-level reopen medians all favored the corrected revision. Median reopen intervals were 6.48 ms wide before and 6.41 ms after. First-in-process numbers are descriptive only; OS and font caches were not flushed. Raw intervals, protocol traces and Wayland globals: `/tmp/opencode/rutter-popup-latency-7vyg7p3o`. Comparable binaries: `/tmp/opencode/rutter-popup-latency-build.LsZ1Ia`.
+
+**Limits:** FRAYM did not advertise `wp_presentation` in this session. X11 pixel readback measures what appeared on the nested compositor output; it is not a presentation timestamp, physical-display latency or the share of latency spent in fonts. No claim for Quasar, real FRAYM hardware sessions, other backends/compositors, or manual/cross-platform visual acceptance. There was no layout, accessibility, runtime renderer, public API, dependency, version or lockfile change.
+
 ## [2026-12-22T11:48:08-03:00] - Prepare Native Minimization Coverage Commit - 0.60.2
 
 **Context:** Package the expanded Wayland minimization regression in a new commit at the user's request.

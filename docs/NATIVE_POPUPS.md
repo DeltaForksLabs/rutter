@@ -176,6 +176,21 @@ native presentation is reported for a fallback top-level or overlay.
 Creation inherits the vendored Wayland backend's synchronous initial-configure
 wait; this runtime extension does not add a timeout around that wait.
 
+### Font preparation for Wayland panels
+
+After a visible Wayland panel or layer-shell surface becomes active,
+`MultiWindowRunner` can prepare one spare system font collection on a worker
+thread. An arbitrary-content popup from such a parent takes the collection if
+it is already ready; otherwise it opens with the same synchronous font setup
+as before. The input callback never waits for the worker, so the popup uses the
+original input grab and lifetime. The runtime can replenish the spare while no
+arbitrary popup is active.
+
+This prepares CPU-side fonts only: no hidden popup, graphics context, layout or
+application state is created in advance. Each popup owns its font collection
+and render caches. Other window backends, ordinary toplevel parents, and
+built-in native menus keep their existing preparation paths.
+
 ### Compatibility
 
 Native popup presentation is opt-in. Existing `SurfaceRequest` fields and

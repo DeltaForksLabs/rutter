@@ -9,7 +9,7 @@ use std::{
 use skia_safe::Image;
 
 use super::image::RutterDecodedImage;
-use super::rich_text::RichTextRenderer;
+use super::rich_text::{PreparedPopupFonts, RichTextRenderer};
 
 const MAX_RASTER_CACHE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_SVG_CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -34,17 +34,21 @@ pub struct ImageRenderCache {
 
 impl Default for ImageRenderCache {
     fn default() -> Self {
-        Self {
-            exposed_combo_box: None,
-            raster_images: MemoryBoundedLru::new(MAX_RASTER_CACHE_BYTES),
-            svg_images: MemoryBoundedLru::new(MAX_SVG_CACHE_BYTES),
-            rich_text_renderer: RichTextRenderer::new(),
-            avatar_validations: MemoryBoundedLru::new(256),
-        }
+        Self::with_prepared_popup_fonts(None)
     }
 }
 
 impl ImageRenderCache {
+    pub(crate) fn with_prepared_popup_fonts(prepared: Option<PreparedPopupFonts>) -> Self {
+        Self {
+            exposed_combo_box: None,
+            raster_images: MemoryBoundedLru::new(MAX_RASTER_CACHE_BYTES),
+            svg_images: MemoryBoundedLru::new(MAX_SVG_CACHE_BYTES),
+            rich_text_renderer: RichTextRenderer::with_prepared_popup_fonts(prepared),
+            avatar_validations: MemoryBoundedLru::new(256),
+        }
+    }
+
     /// Clears decoded image and rasterized SVG entries retained by the renderer.
     ///
     /// Example:

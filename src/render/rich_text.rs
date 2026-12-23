@@ -6,7 +6,7 @@ use skia_safe::textlayout::{
     FontCollection, Paragraph, ParagraphBuilder, ParagraphStyle, TextDecoration, TextDirection,
     TextStyle,
 };
-use skia_safe::{Canvas, Color, FontMgr, FontStyle};
+use skia_safe::{Canvas, Color, ConditionallySend, FontMgr, FontStyle, Sendable};
 use std::{cell::RefCell, collections::VecDeque};
 
 use crate::text_controls::{TextControlPolicy, normalize_text_controls};
@@ -95,6 +95,30 @@ pub struct RichTextRenderer {
     paint_cache: RefCell<PaintParagraphCache>,
     #[cfg(test)]
     paragraph_builds: std::cell::Cell<usize>,
+}
+
+/// A uniquely owned CPU font collection warmed before creating a popup. The
+/// paragraph and paint caches of a live renderer never cross threads.
+pub(crate) struct PreparedPopupFonts(Sendable<FontCollection>);
+
+impl PreparedPopupFonts {
+    pub(crate) fn prepare() -> Result<Self, &'static str> {
+        let mut collection = system_font_collection();
+        let _ = collection.find_typefaces(&["sans-serif"], FontStyle::normal());
+        // Skia permits a thread transfer only while this handle is unique.
+        collection
+            .wrap_send()
+            .map(Self)
+            .map_err(|_| "prepared font collection is not uniquely owned")
+    }
+}
+
+fn system_font_collection() -> FontCollection {
+    let mut collection = FontCollection::new();
+    collection.set_default_font_manager(FontMgr::new(), Some("sans-serif"));
+    collection.paragraph_cache_mut().turn_on(false);
+    collection.paragraph_cache_mut().reset();
+    collection
 }
 
 /// One operation borrows the surface renderer, or discovers fonts lazily once
@@ -240,14 +264,15 @@ impl RichTextRenderer {
     }
 
     pub(crate) fn new() -> Self {
+        Self::with_prepared_popup_fonts(None)
+    }
+
+    pub(crate) fn with_prepared_popup_fonts(prepared: Option<PreparedPopupFonts>) -> Self {
         #[cfg(test)]
         RENDERER_CONSTRUCTIONS.with(|count| count.set(count.get() + 1));
-        let mut font_collection = FontCollection::new();
-        font_collection.set_default_font_manager(FontMgr::new(), Some("sans-serif"));
-        font_collection.paragraph_cache_mut().turn_on(false);
-        font_collection.paragraph_cache_mut().reset();
         Self {
-            font_collection,
+            font_collection: prepared
+                .map_or_else(system_font_collection, |fonts| fonts.0.into_inner()),
             paint_cache: RefCell::default(),
             #[cfg(test)]
             paragraph_builds: std::cell::Cell::new(0),

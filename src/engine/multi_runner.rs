@@ -26,6 +26,7 @@ mod pointer_hover_native_tests;
 #[cfg(test)]
 mod pointer_hover_tests;
 mod popup;
+mod popup_fonts;
 #[cfg(test)]
 mod publication_tests;
 mod startup;
@@ -37,6 +38,7 @@ mod wakeup;
 mod x11_panel_integration;
 
 use self::app_adapter::{SurfaceAppAdapter, SurfaceAppState};
+use self::popup_fonts::PopupFontPrewarm;
 use self::wakeup::ApplicationWakeupScheduler;
 use super::RutterEngine;
 use super::gpu::BackendType;
@@ -46,6 +48,7 @@ use crate::multi_window::{
     SurfaceEvent, SurfaceId, SurfaceRequest, SurfaceRouteRegistrationError, SurfaceRoutes,
     WindowConfig,
 };
+use crate::render::rich_text::PreparedPopupFonts;
 
 type SurfaceRunner<A> = RutterRunner<SurfaceAppAdapter<A>>;
 
@@ -82,6 +85,7 @@ pub struct MultiWindowRunner<A: MultiWindowAppLogic> {
     completion_error: Option<Rc<RefCell<Option<MultiWindowRunError>>>>,
     application_wakeup_scheduler: ApplicationWakeupScheduler,
     message_ingress: Option<MessageIngress<A::Message>>,
+    popup_fonts: PopupFontPrewarm,
 }
 
 impl<A: MultiWindowAppLogic + 'static> MultiWindowRunner<A> {
@@ -103,7 +107,12 @@ impl<A: MultiWindowAppLogic + 'static> MultiWindowRunner<A> {
             self.prepare_popup_open();
         }
         self.ensure_surface_is_available(request.surface)?;
-        let mut runner = self.build_surface_runner(&request)?;
+        let prepared = request
+            .window
+            .popup()
+            .filter(|popup| self.is_visible_wayland_layer_parent(popup.parent()))
+            .and_then(|_| self.popup_fonts.take_ready());
+        let mut runner = self.build_surface_runner(&request, prepared)?;
         if let Some(popup) = request.window.popup()
             && let Some(parent) = self.surface_runners.get(&popup.parent())
         {
@@ -136,13 +145,15 @@ impl<A: MultiWindowAppLogic + 'static> MultiWindowRunner<A> {
     fn build_surface_runner(
         &self,
         request: &SurfaceRequest,
+        prepared: Option<PreparedPopupFonts>,
     ) -> Result<SurfaceRunner<A>, MultiWindowRunError> {
         let app_state =
             SurfaceAppState::new(request.surface, self.canonical_state.clone(), self.revision);
-        let engine = RutterEngine::with_shared_font_system(
+        let engine = RutterEngine::with_popup_fonts(
             app_state,
             self.font_system.clone(),
             request.window.surface_config(),
+            prepared,
         )
         .map_err(|error| surface_error(request.surface, error))?;
         if let Some(waker) = self.accessibility_waker.clone() {
@@ -558,6 +569,9 @@ impl<A: MultiWindowAppLogic + 'static> ApplicationHandler for MultiWindowRunner<
                     return;
                 }
                 self.notify_surface_metrics(surface);
+            }
+            if !event_loop.exiting() && self.fatal_error.is_none() {
+                self.prewarm_popup_fonts();
             }
         }
         self.schedule_after_event(event_loop);

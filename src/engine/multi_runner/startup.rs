@@ -239,6 +239,7 @@ impl<A: MultiWindowAppLogic + 'static> MultiWindowRunner<A> {
             completion_error: None,
             application_wakeup_scheduler: ApplicationWakeupScheduler::default(),
             message_ingress: None,
+            popup_fonts: PopupFontPrewarm::default(),
         })
     }
 }
