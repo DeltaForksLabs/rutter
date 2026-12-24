@@ -3082,15 +3082,17 @@ fn draw_combo_toggle(canvas: &Canvas, body: SkiaRect, theme: &Theme, open: bool)
     let mut paint = Paint::default();
     paint.set_color(Theme::alpha(theme.on_surface, 10));
     paint.set_anti_alias(true);
-    // The square has an opaque base, independent of any editor selection.
+    // The rounded toggle has an opaque base, independent of editor selection.
     let mut background = Paint::default();
     background.set_color(theme.surface);
-    canvas.draw_rect(rect, &background);
-    canvas.draw_rect(rect, &paint);
+    background.set_anti_alias(true);
+    let shape = RRect::new_rect_xy(rect, theme.radius_sm, theme.radius_sm);
+    canvas.draw_rrect(shape, &background);
+    canvas.draw_rrect(shape, &paint);
     paint.set_style(paint::Style::Stroke);
     paint.set_stroke_width(1.0);
     paint.set_color(Theme::alpha(theme.on_surface, 80));
-    canvas.draw_rect(rect, &paint);
+    canvas.draw_rrect(shape, &paint);
     draw_control_chevron(
         canvas,
         rect.center(),

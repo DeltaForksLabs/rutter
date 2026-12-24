@@ -9,10 +9,11 @@ renderer. It does not assert a latency target and is not part of CI.
 Build `native_popup_clock` twice (for example, in clean temporary archives of
 `4fd65d6` and `642df35`, the parent and revision that removed redundant font
 initialization). Use the same Rust toolchain, Cargo flags, locked dependencies,
-profile and installed fonts. For those revisions the example source is otherwise
-identical; copy the same timestamp-instrumented
-`examples/apps/native_popup_clock/main.rs` into both archives. For an optimized
-build, enable the existing backend diagnostic by changing its guard inside
+profile and installed fonts. Keep the same widgets and popup dimensions across
+variants to isolate a performance change. For those older revisions, copy only
+the timestamp instrumentation (`trace_open_request` and its call), not the
+current calendar/world-clock UI. For an optimized build, enable the existing
+backend diagnostic by changing its guard inside
 `initialize_surface_backend` **only in those temporary archives**:
 
 ```rust

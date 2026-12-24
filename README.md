@@ -56,7 +56,7 @@ The framework is still evolving, but it already includes a broad set of widgets,
 - Audited multi-window runtime with stable surface IDs and per-window event routing.
 - Native Wayland layer-shell panels with validated output/edge anchoring, work-area reservations and layer-owned menus.
 - Backend-neutral native panels through `PanelConfig` / `WindowConfig::with_panel`: Wayland layer-shell and managed X11/EWMH docks. See [native panel geometry, focus and lifecycle](docs/NATIVE_PANELS.md).
-- Opt-in arbitrary-content native popups through `WindowConfig::with_popup`, with registered parents, logical placement and ordinary multi-window widget routing. See [native popup support and input-grab rules](docs/NATIVE_POPUPS.md); run `cargo run --example native_popup_clock -- top` for a live clock/calendar.
+- Opt-in arbitrary-content native popups through `WindowConfig::with_popup`, with registered parents, logical placement and ordinary multi-window widget routing. See [native popup support and input-grab rules](docs/NATIVE_POPUPS.md); run `cargo run --example native_popup_clock -- top` for a live calendar and editable world clocks.
 - Clipboard paste sanitization for text inputs.
 - Safe image decoding limits to reduce malicious allocation risk.
 
@@ -132,7 +132,13 @@ dependencies or data migrations.
 
 Rutter is under active development. APIs may change while the framework settles.
 
-**Current version: 0.60.2.** Expanded the [native minimization regression](tests/native/MINIMIZED_SURFACE.md)
+**Current version: 0.61.0.** The calendar now highlights today, and the
+[native clock example](docs/NATIVE_POPUPS.md#clockcalendar-example-and-validation-boundary)
+adds searchable offline world clocks in a popup that grows and shrinks in place.
+The ComboBox toggle uses rounded corners.
+Visible Wayland panels can prewarm fonts for native popups without blocking an open.
+
+**Version 0.60.2** expanded the [native minimization regression](tests/native/MINIMIZED_SURFACE.md)
 for Wayland client requests and independent input. OpenGL and Softbuffer passed
 on nested FRAYM; production presentation policy is unchanged.
 
@@ -2337,7 +2343,9 @@ AccessKit exposes the carousel as a labeled horizontal collection with its total
 
 `Widget::calendar` provides a six-week monthly grid with single-date selection and separate month/year navigation. `Widget::date_picker` reuses the same calendar inside an anchored `Popover`. Both are controlled widgets: the application stores the selected `CalendarDate`, visible `CalendarMonth`, and date-picker open state.
 
-Dates use Rutter's validated proleptic Gregorian types and do not require a time-zone or third-party date dependency. English labels are used by default; `CalendarConfig`, `CalendarLabels`, and `WeekStart` provide explicit localization and first-weekday configuration. Adjacent-month cells remain selectable, so applications should update the visible month from `date.calendar_month()` after selection.
+Dates use Rutter's validated proleptic Gregorian values, independent of a time zone. English labels are used by default; `CalendarConfig`, `CalendarLabels`, and `WeekStart` provide explicit localization and first-weekday configuration. Adjacent-month cells remain selectable, so applications should update the visible month from `date.calendar_month()` after selection.
+
+Only `CalendarDate::today()` gets a persistent outline and a tinted fill. Selection is independent: it fills other dates and uses a bold number when today itself is selected. Keyboard focus retains its own outline. The local date is evaluated when the calendar is composed.
 
 Choose a popup size that fits the application's minimum supported viewport. Popover placement is clamped to the window, but oversized popup content is clipped rather than reflowed.
 
@@ -2360,6 +2368,8 @@ See `examples/widgets/calendar_demo.rs` or run `cargo run -- calendar` for stand
 ### Clock and Time Picker
 
 `Widget::clock` renders the current instant in a `TimeZone` and redraws at each second boundary. `TimeZone::iana` accepts a named IANA zone with daylight-saving rules, while `TimeZone::fixed_offset` creates a fixed offset east of UTC. `ClockFormat` selects 12- or 24-hour notation and whether seconds or the zone name are visible. The clock is exposed as dynamic text to AccessKit.
+
+For a world clock, `ClockFormat::with_local_date` appends a localized weekday and local date, and `with_utc_offset(true)` appends the offset at that instant (for example, `UTC+05:45`). The native popup example searches a bundled IANA city and country catalog and formats the world-clock rows once per minute, separately from its ticking UTC header.
 
 `Widget::time_picker` composes an anchored `Popover`, bounded `Counter` fields, and a `Select` for IANA timezone choices. It is controlled: keep `open`, `TimeOfDay`, and the selected zone index in application state. Hour, minute, and second callbacks remain separate so an application can choose its own carry and wrapping behavior. `TimePickerConfig::new` validates every zone name and returns a descriptive error instead of accepting an invalid identifier.
 

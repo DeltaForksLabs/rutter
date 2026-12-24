@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use chrono::{Datelike, Local};
+
 pub(crate) const MIN_CALENDAR_YEAR: i32 = 1;
 pub(crate) const MAX_CALENDAR_YEAR: i32 = 9999;
 
@@ -39,6 +41,12 @@ pub struct CalendarDate {
 }
 
 impl CalendarDate {
+    /// Returns today's Gregorian date in the system's local time zone.
+    pub fn today() -> Result<Self, CalendarError> {
+        let date = Local::now().date_naive();
+        Self::new(date.year(), date.month() as u8, date.day() as u8)
+    }
+
     /// Creates a checked Gregorian date.
     ///
     /// ```rust

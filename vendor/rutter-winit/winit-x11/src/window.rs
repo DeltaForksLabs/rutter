@@ -150,12 +150,31 @@ impl CoreWindow for Window {
             return;
         }
         if let Some(popup) = &self.0.popup {
-            if let Err(err) = self.0.reposition_popup(positioner) {
+            if let Err(err) = self.0.reposition_popup(positioner, None) {
                 warn!("Failed to reposition X11 popup: {err}");
             } else {
                 *popup.positioner.lock().unwrap() = positioner;
             }
         }
+    }
+
+    fn request_popup_layout(
+        &self,
+        positioner: WindowPositioner,
+        size: Size,
+    ) -> Option<PhysicalSize<u32>> {
+        if self.0.revoked.load(Ordering::Acquire) {
+            return None;
+        }
+        let popup = self.0.popup.as_ref()?;
+        let size = size.to_physical(self.scale_factor());
+        if let Err(err) = self.0.reposition_popup(positioner, Some(size)) {
+            warn!("Failed to resize and reposition X11 popup: {err}");
+        } else {
+            *popup.positioner.lock().unwrap() = positioner;
+        }
+        // ConfigureNotify publishes the authoritative drawable size.
+        None
     }
 
     fn id(&self) -> WindowId {
@@ -1504,7 +1523,11 @@ impl UnownedWindow {
         }
     }
 
-    fn reposition_popup(&self, positioner: WindowPositioner) -> Result<(), RequestError> {
+    fn reposition_popup(
+        &self,
+        positioner: WindowPositioner,
+        requested_size: Option<PhysicalSize<u32>>,
+    ) -> Result<(), RequestError> {
         let popup = self.popup.as_ref().expect("only popups can be repositioned");
         let xconn = &self.xconn;
         let parent = leap!(
@@ -1532,7 +1555,7 @@ impl UnownedWindow {
             parent_origin,
             monitor_origin,
             monitor_size,
-            self.surface_size(),
+            requested_size.unwrap_or_else(|| self.surface_size()),
         );
         leap!(
             leap!(
@@ -1577,7 +1600,7 @@ impl UnownedWindow {
             return Ok(());
         }
         let popup = self.popup.as_ref().expect("only popups follow their parent");
-        self.reposition_popup(*popup.positioner.lock().unwrap())
+        self.reposition_popup(*popup.positioner.lock().unwrap(), None)
     }
 
     fn focus_popup_keyboard(&self) -> Result<(), RequestError> {

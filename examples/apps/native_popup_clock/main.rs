@@ -4,19 +4,32 @@
 //! `cargo run --example native_popup_clock -- top` (also bottom, left, right).
 //! Press the clock icon. See docs/NATIVE_POPUPS.md for Wayland input-grab rules.
 
+use std::time::Instant;
+
 use arboard::Clipboard;
-use chrono::{Datelike, Utc};
+use chrono::Utc;
 use cosmic_text::FontSystem;
 use rutter::spacing;
 use rutter::{
     ButtonVariant, CalendarConfig, CalendarDate, CalendarLabels, CalendarMonth, ClockConfig,
     ClockFormat, MultiWindowAppLogic, MultiWindowRunner, PanelConfig, PanelEdge, PanelFocus,
     PopupAnchor, PopupConfig, PopupConfigError, PopupConstraints, PopupDirection, SurfaceCommand,
-    SurfaceId, SurfaceRequest, TimeZone, WeekStart, Widget, WindowConfig,
+    SurfaceId, SurfaceRequest, TimeZone, WeekStart, Widget, WindowConfig, WindowSize,
 };
 use taffy::prelude::*;
 
+mod city_binary;
+mod city_catalog;
+mod world_clocks;
+use world_clocks::{WorldClockAction, WorldClocks};
+
 const CLOCK_POPUP: SurfaceId = SurfaceId::new(1);
+const POPUP_WIDTH: u32 = 384;
+const POPUP_HEIGHT: u32 = 768;
+const EMPTY_POPUP_HEIGHT: u32 = 580;
+const VISIBLE_CLOCKS: usize = 3;
+// Includes the time line and separation between successive city groups.
+const CLOCK_ROW_ALLOWANCE: u32 = 74;
 
 #[derive(Clone)]
 struct ClockModel {
@@ -24,19 +37,29 @@ struct ClockModel {
     month: CalendarMonth,
     selected: Option<CalendarDate>,
     popup_open: bool,
+    world_clocks: WorldClocks,
 }
 
 impl ClockModel {
     fn new(direction: PopupDirection) -> Self {
-        let today = Utc::now().date_naive();
-        let date = CalendarDate::new(today.year(), today.month() as u8, today.day() as u8)
-            .expect("UTC today must be a valid calendar date");
+        let date = CalendarDate::today().expect("supported system calendar date");
         Self {
             direction,
             month: date.calendar_month(),
             selected: Some(date),
             popup_open: false,
+            world_clocks: WorldClocks::default(),
         }
+    }
+
+    fn preferred_popup_size(&self) -> WindowSize {
+        let count = self.world_clocks.visible_count().min(VISIBLE_CLOCKS);
+        let height = if count == 0 {
+            EMPTY_POPUP_HEIGHT
+        } else {
+            POPUP_HEIGHT - CLOCK_ROW_ALLOWANCE * (VISIBLE_CLOCKS - count) as u32
+        };
+        WindowSize::new(POPUP_WIDTH, height).expect("valid clock popup dimensions")
     }
 }
 
@@ -46,6 +69,7 @@ enum Message {
     Close,
     Navigate(CalendarMonth),
     Select(CalendarDate),
+    WorldClock(WorldClockAction),
 }
 
 struct ClockCalendar;
@@ -121,6 +145,7 @@ impl MultiWindowAppLogic for ClockCalendar {
                             ..Style::default()
                         },
                     ),
+                    state.world_clocks.view(),
                     Widget::Button {
                         text: "Close",
                         on_press: Message::Close,
@@ -128,6 +153,10 @@ impl MultiWindowAppLogic for ClockCalendar {
                             size: Size {
                                 width: Dimension::percent(1.0),
                                 height: Dimension::length(36.0),
+                            },
+                            margin: Rect {
+                                top: LengthPercentageAuto::auto(),
+                                ..Rect::zero()
                             },
                             flex_shrink: 0.0,
                             ..Style::default()
@@ -140,6 +169,10 @@ impl MultiWindowAppLogic for ClockCalendar {
                     size: Size {
                         width: Dimension::percent(1.0),
                         height: Dimension::auto(),
+                    },
+                    min_size: Size {
+                        width: Dimension::length(0.0),
+                        height: Dimension::percent(1.0),
                     },
                     flex_shrink: 0.0,
                     padding: Rect::length(spacing::MD),
@@ -162,6 +195,19 @@ impl MultiWindowAppLogic for ClockCalendar {
         }
     }
 
+    fn next_wakeup(state: &ClockModel, _: Instant) -> Option<Instant> {
+        state.popup_open.then_some(state.world_clocks.refresh_at)
+    }
+
+    fn popup_size(state: &ClockModel, surface: SurfaceId) -> Option<WindowSize> {
+        (surface == CLOCK_POPUP).then(|| state.preferred_popup_size())
+    }
+
+    fn wakeup(state: &mut ClockModel, now: Instant) -> Vec<SurfaceCommand> {
+        state.world_clocks.refresh(Utc::now(), now);
+        vec![SurfaceCommand::RequestRedraw(CLOCK_POPUP)]
+    }
+
     fn update(
         state: &mut ClockModel,
         _: SurfaceId,
@@ -171,8 +217,9 @@ impl MultiWindowAppLogic for ClockCalendar {
         match message {
             Message::Toggle if state.popup_open => vec![SurfaceCommand::Close(CLOCK_POPUP)],
             Message::Toggle => {
-                let request =
-                    popup_request(state.direction).expect("fixed clock popup geometry is valid");
+                state.world_clocks.refresh(Utc::now(), Instant::now());
+                let request = popup_request(state.direction, state.preferred_popup_size())
+                    .expect("valid clock popup geometry");
                 trace_open_request();
                 vec![SurfaceCommand::Open(request)]
             }
@@ -183,6 +230,10 @@ impl MultiWindowAppLogic for ClockCalendar {
             }
             Message::Select(date) => {
                 state.selected = Some(date);
+                Vec::new()
+            }
+            Message::WorldClock(action) => {
+                state.world_clocks.update(action);
                 Vec::new()
             }
         }
@@ -198,7 +249,10 @@ fn trace_open_request() {
     }
 }
 
-fn popup_request(direction: PopupDirection) -> Result<SurfaceRequest, PopupConfigError> {
+fn popup_request(
+    direction: PopupDirection,
+    size: WindowSize,
+) -> Result<SurfaceRequest, PopupConfigError> {
     let offset = match direction {
         PopupDirection::Above => (0, -(spacing::XS as i32)),
         PopupDirection::Below => (0, spacing::XS as i32),
@@ -208,12 +262,14 @@ fn popup_request(direction: PopupDirection) -> Result<SurfaceRequest, PopupConfi
     let popup = PopupConfig::new(
         SurfaceId::PRIMARY,
         PopupAnchor::new(0, 0, 32, 32)?,
-        384,
-        448,
+        size.width(),
+        size.height(),
         direction,
     )?
     .with_offset(offset.0, offset.1)?
-    .with_constraints(PopupConstraints::SLIDE_X | PopupConstraints::SLIDE_Y)?;
+    .with_constraints(
+        PopupConstraints::SLIDE_X | PopupConstraints::SLIDE_Y | PopupConstraints::RESIZE_Y,
+    )?;
     Ok(SurfaceRequest::new(
         CLOCK_POPUP,
         WindowConfig::default()
@@ -264,6 +320,7 @@ mod tests {
             month: date.calendar_month(),
             selected: Some(date),
             popup_open: false,
+            world_clocks: WorldClocks::default(),
         };
         {
             let widget = ClockCalendar::view(&mut state, CLOCK_POPUP);
@@ -290,20 +347,22 @@ mod tests {
     }
 
     #[test]
-    fn each_panel_edge_opens_a_parented_popup_with_slide_only_constraints() {
+    fn each_panel_edge_opens_a_parented_popup_with_vertical_resize_for_short_outputs() {
         for direction in [
             PopupDirection::Above,
             PopupDirection::Below,
             PopupDirection::Left,
             PopupDirection::Right,
         ] {
-            let request = popup_request(direction).unwrap();
+            let size = ClockModel::new(direction).preferred_popup_size();
+            let request = popup_request(direction, size).unwrap();
             let popup = request.window.popup().unwrap();
             assert_eq!(popup.parent(), SurfaceId::PRIMARY);
             assert_eq!(popup.direction(), direction);
+            assert_eq!(popup.logical_size(), (size.width(), size.height()));
             assert_eq!(
                 popup.constraints(),
-                PopupConstraints::SLIDE_X | PopupConstraints::SLIDE_Y
+                PopupConstraints::SLIDE_X | PopupConstraints::SLIDE_Y | PopupConstraints::RESIZE_Y
             );
             assert!(request.window.panel().is_none());
         }

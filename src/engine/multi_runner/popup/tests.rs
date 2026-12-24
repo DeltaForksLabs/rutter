@@ -7,6 +7,7 @@ use winit::dpi::PhysicalSize;
 use super::*;
 use crate::{
     ContextMenuEntry, PopupAnchor, PopupConstraints, PopupDirection, SurfaceMetrics, Widget,
+    WindowSize,
 };
 
 // Reuse the runner's in-memory Window/raster backend; no graphical backend is created.
@@ -21,6 +22,7 @@ struct PopupModel {
     popup_drops: Rc<Cell<usize>>,
     metrics: BTreeMap<SurfaceId, SurfaceMetrics>,
     menu_requested_on: Option<SurfaceId>,
+    requested_popup_size: Option<WindowSize>,
 }
 
 struct PopupApp;
@@ -59,6 +61,11 @@ impl MultiWindowAppLogic for PopupApp {
             .closed
             .push((surface, state.parent_drops.get(), state.popup_drops.get()));
     }
+    fn popup_size(state: &PopupModel, surface: SurfaceId) -> Option<WindowSize> {
+        (surface == CHILD)
+            .then_some(state.requested_popup_size)
+            .flatten()
+    }
     fn surface_metrics_changed(
         state: &mut PopupModel,
         surface: SurfaceId,
@@ -82,6 +89,16 @@ fn config(parent: SurfaceId) -> PopupConfig {
 }
 
 fn install(runtime: &mut MultiWindowRunner<PopupApp>, surface: SurfaceId, popup: bool, scale: f64) {
+    install_with_popup_state(runtime, surface, popup, scale, None);
+}
+
+fn install_with_popup_state(
+    runtime: &mut MultiWindowRunner<PopupApp>,
+    surface: SurfaceId,
+    popup: bool,
+    scale: f64,
+    popup_state: Option<std::sync::Arc<fixture::PopupState>>,
+) {
     let window: Rc<dyn winit::window::Window> = Rc::new(MemoryWindow {
         size: if popup {
             PhysicalSize::new(300, 275)
@@ -90,7 +107,7 @@ fn install(runtime: &mut MultiWindowRunner<PopupApp>, surface: SurfaceId, popup:
         },
         scale,
         popup,
-        popup_state: None,
+        popup_state,
         input_state: None,
     });
     let drops = if popup {
@@ -142,6 +159,59 @@ fn install(runtime: &mut MultiWindowRunner<PopupApp>, surface: SurfaceId, popup:
             RutterRunner::with_engine(engine),
         )
         .unwrap();
+}
+
+#[test]
+fn controlled_popup_resize_keeps_the_native_route_and_does_not_publish_unconfigured_size() {
+    let mut runtime = runtime();
+    let native = std::sync::Arc::new(fixture::PopupState {
+        geometry: fixture::SharedCell::new(winit::window::PopupSurfaceGeometry {
+            parent_position: winit::dpi::LogicalPosition::new(20.0, 60.0),
+            surface_size: PhysicalSize::new(300, 275),
+            scale_factor: 1.25,
+            configure_serial: Some(1),
+        }),
+        asynchronous: true,
+        requests: fixture::SharedCell::new(0),
+    });
+    install_with_popup_state(&mut runtime, CHILD, true, 1.25, Some(native.clone()));
+    let event_loop = fixture::MemoryEventLoop::default();
+    let id = runtime.surface_runners[&CHILD]
+        .native_window()
+        .unwrap()
+        .id();
+    runtime.notify_surface_metrics(CHILD);
+    let metrics = runtime.canonical_state.metrics[&CHILD].clone();
+    runtime.apply_surface_commands(&event_loop, vec![]).unwrap();
+    assert_eq!(native.requests.get(), 0);
+    runtime.canonical_state.requested_popup_size = Some(WindowSize::new(320, 500).unwrap());
+    for _ in 0..2 {
+        runtime.apply_surface_commands(&event_loop, vec![]).unwrap();
+    }
+    assert_eq!(native.requests.get(), 1);
+    assert_eq!(
+        runtime
+            .config_for(CHILD)
+            .unwrap()
+            .popup()
+            .unwrap()
+            .logical_size(),
+        (320, 500)
+    );
+    assert_eq!(runtime.routes.surface_for(id), Some(CHILD));
+    assert!(runtime.canonical_state.closed.is_empty());
+    assert_eq!(runtime.canonical_state.metrics[&CHILD], metrics);
+
+    runtime.canonical_state.requested_popup_size = Some(WindowSize::new(3000, 1000).unwrap());
+    assert!(matches!(
+        runtime.apply_surface_commands(&event_loop, vec![]),
+        Err(MultiWindowRunError::Popup { surface: CHILD, .. })
+    ));
+    assert_eq!(
+        native.requests.get(),
+        1,
+        "reject before touching the native popup"
+    );
 }
 
 fn runtime() -> MultiWindowRunner<PopupApp> {

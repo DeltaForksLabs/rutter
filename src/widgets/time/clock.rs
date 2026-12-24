@@ -3,7 +3,10 @@
 
 use std::fmt;
 
-use chrono::{DateTime, LocalResult, NaiveDate, TimeZone as ChronoTimeZone, Timelike, Utc};
+use chrono::{
+    DateTime, Datelike, FixedOffset, LocalResult, NaiveDate, TimeZone as ChronoTimeZone, Timelike,
+    Utc,
+};
 use skia_safe::Color as SkiaColor;
 
 use super::{TimeOfDay, TimeZone};
@@ -23,6 +26,8 @@ pub struct ClockFormat {
     hour_cycle: HourCycle,
     show_seconds: bool,
     show_time_zone: bool,
+    show_utc_offset: bool,
+    date_weekdays: Option<&'static [&'static str; 7]>,
 }
 
 impl ClockFormat {
@@ -38,6 +43,8 @@ impl ClockFormat {
             hour_cycle: HourCycle::TwentyFour,
             show_seconds: true,
             show_time_zone: true,
+            show_utc_offset: false,
+            date_weekdays: None,
         }
     }
 
@@ -76,6 +83,27 @@ impl ClockFormat {
     /// ```
     pub const fn with_time_zone(mut self, show_time_zone: bool) -> Self {
         self.show_time_zone = show_time_zone;
+        self
+    }
+
+    /// Appends the actual UTC offset at the displayed instant, e.g. `UTC+05:45`.
+    ///
+    /// This is independent of the timezone name. Disable the name with
+    /// [`Self::with_time_zone`] to show only the offset after the time and date.
+    pub const fn with_utc_offset(mut self, show_utc_offset: bool) -> Self {
+        self.show_utc_offset = show_utc_offset;
+        self
+    }
+
+    /// Appends the local weekday and date (`DD/MM/YYYY`) after the time.
+    ///
+    /// The names are in Sunday-first order, as in [`crate::CalendarLabels`].
+    /// The clock remains a single line; use short weekday names in narrow views.
+    pub const fn with_local_date(
+        mut self,
+        weekdays_sunday_first: &'static [&'static str; 7],
+    ) -> Self {
+        self.date_weekdays = Some(weekdays_sunday_first);
         self
     }
 
@@ -246,9 +274,13 @@ impl ClockTime {
     /// assert_eq!(time.time_of_day().to_string(), "01:00:00");
     /// ```
     pub fn time_of_day(&self) -> TimeOfDay {
+        time_of_day_from(self.local_time())
+    }
+
+    fn local_time(&self) -> DateTime<FixedOffset> {
         match self.time_zone {
-            TimeZone::Iana(zone) => time_of_day_from(self.utc.with_timezone(&zone)),
-            TimeZone::FixedOffset(offset) => time_of_day_from(self.utc.with_timezone(&offset)),
+            TimeZone::Iana(zone) => self.utc.with_timezone(&zone).fixed_offset(),
+            TimeZone::FixedOffset(offset) => self.utc.with_timezone(&offset),
         }
     }
 
@@ -271,7 +303,19 @@ impl ClockTime {
     /// assert_eq!(time.format(ClockFormat::default()), "00:00:00 UTC");
     /// ```
     pub fn format(&self, format: ClockFormat) -> String {
-        format_time(self.time_of_day(), self.time_zone, format)
+        let local = self.local_time();
+        let mut text = format_time(time_of_day_from(local), self.time_zone, format);
+        if let Some(weekdays) = format.date_weekdays
+            && let Some(local) = local.naive_utc().checked_add_offset(*local.offset())
+        {
+            let weekday = weekdays[local.weekday().num_days_from_sunday() as usize];
+            append_local_date(&mut text, weekday, &local.format("%d/%m/%Y"));
+        }
+        if format.show_utc_offset {
+            let offset = TimeZone::FixedOffset(*local.offset());
+            text.push_str(&format!(" · {offset}"));
+        }
+        text
     }
 }
 
@@ -324,11 +368,25 @@ impl TimeOfDay {
 }
 
 pub(crate) fn clock_layout_text(time_zone: TimeZone, format: ClockFormat) -> String {
-    format_time(
+    let mut text = format_time(
         TimeOfDay::new(23, 59, 59).expect("23:59:59 must be a valid clock time"),
         time_zone,
         format,
-    )
+    );
+    if let Some(weekdays) = format.date_weekdays {
+        let longest = weekdays.iter().max_by_key(|name| name.chars().count());
+        append_local_date(&mut text, longest.unwrap_or(&""), &"31/12/2000");
+    }
+    if format.show_utc_offset {
+        text.push_str(" · UTC+23:59");
+    }
+    text
+}
+
+fn append_local_date(text: &mut String, weekday: &str, date: &impl fmt::Display) {
+    use std::fmt::Write as _;
+
+    write!(text, " · {weekday}, {date}").expect("writing to a String cannot fail");
 }
 
 pub(crate) fn current_clock_text(time_zone: TimeZone, format: ClockFormat) -> String {
@@ -400,7 +458,7 @@ fn resolve_local_result<T: ChronoTimeZone>(
 #[cfg(test)]
 mod tests {
     use super::{ClockConfig, ClockError, ClockFormat, ClockTime, LocalTimeResolution};
-    use crate::{CalendarDate, TimeOfDay, TimeZone};
+    use crate::{CalendarDate, CalendarLabels, TimeOfDay, TimeZone};
 
     #[test]
     fn clock_formats_fixed_offset_time_in_both_hour_cycles() {
@@ -412,6 +470,32 @@ mod tests {
             clock.format(ClockFormat::twelve_hour().with_time_zone(false)),
             "9:00:00 PM"
         );
+    }
+
+    #[test]
+    fn world_clock_uses_the_local_weekday_and_fractional_utc_offset() {
+        let format = ClockFormat::default()
+            .with_time_zone(false)
+            .with_local_date(&CalendarLabels::PORTUGUESE.weekdays_sunday_first)
+            .with_utc_offset(true);
+        let city = TimeZone::iana("Asia/Kathmandu").unwrap();
+        let time = ClockTime::from_unix_timestamp(1_704_146_400, 0, city).unwrap();
+        assert_eq!(
+            time.format(format),
+            "03:45:00 · Ter, 02/01/2024 · UTC+05:45"
+        );
+    }
+
+    #[test]
+    fn world_clock_offset_follows_daylight_saving_at_the_displayed_instant() {
+        let format = ClockFormat::default()
+            .with_time_zone(false)
+            .with_utc_offset(true);
+        let city = TimeZone::iana("America/New_York").unwrap();
+        let winter = ClockTime::from_unix_timestamp(1_704_067_200, 0, city).unwrap();
+        let summer = ClockTime::from_unix_timestamp(1_719_792_000, 0, city).unwrap();
+        assert_eq!(winter.format(format), "19:00:00 · UTC-05:00");
+        assert_eq!(summer.format(format), "20:00:00 · UTC-04:00");
     }
 
     #[test]

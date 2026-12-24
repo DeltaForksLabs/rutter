@@ -1,6 +1,68 @@
 # Development Log
 
-## [2026-12-23T02:33:55-03:00] - Prewarm Native Wayland Panel Popup Fonts - Unreleased
+## [2026-12-24T09:08:28-03:00] - Resize the World-Clock Popup In Place - 0.61.0
+
+**Context:** Make the clock popup grow or shrink as cities are pinned or removed and fix the calendar padding's nightly float-literal warnings.
+
+**Challenge:** Resizing must not reacquire a grab, retire the current surface, or treat the requested size as the drawable geometry. Existing apps should retain their popup behavior unless they opt in.
+
+**Decision:** Add a defaulted `MultiWindowAppLogic::popup_size` hook, validate logical and physical dimensions, and issue only changed requests against the existing native popup. On X11, send position and size in one geometry request; on Wayland, reuse `xdg_popup.reposition` and leave allocation to the configure path. The example requests 580/620/694/768 logical pixels for zero/one/two/three clocks, capped thereafter, while smaller outputs retain scrolling. Type both padding values as `f32`. Keep the release version and amend the previous commit as requested.
+
+**Files Changed:** Multi-window popup configuration and runtime, in-memory popup tests, vendored X11 popup placement, calendar padding, native clock example and layout tests, native popup drivers, `README.md`, and `docs/NATIVE_POPUPS.md`.
+
+**Validation:** The 12 example tests, 14 focused popup runtime tests and 15 Python driver tests passed. The broader `multi_runner` and `native_menu` test runs passed (77 and 38 tests, respectively). The isolated Xvfb/FRAYM smoke verified 620→694→620 logical pixels and dismissal without additional roles or grabs at the top and bottom edges (`/tmp/opencode/rutter-dynamic-popup-j79kizp5`). Stable all-target/all-feature Clippy passed with `-D warnings`; nightly library Clippy passed with `-D float_literal_f32_fallback`. Root and vendored X11 formatting checks passed. X11 native behavior was not exercised.
+
+## [2026-12-24T03:11:42-03:00] - Fit Three World Clocks and Round the ComboBox Toggle - 0.61.0
+
+**Context:** Prepare the calendar and native world-clock changes for a minor release, including the final popup and ComboBox refinements.
+
+**Challenge:** Three clock rows and the close action should fit without a scrollbar at the default size, while smaller outputs still need a scrollable document. The toggle should round visually without changing its pointer target or the editor's text reserve.
+
+**Decision:** Request a 384×768 logical popup with vertical resize permitted and keep document scrolling for overflow. Align the demo's close action at the bottom. Paint a rounded toggle using the theme radius and keep the original toggle rectangle for hit testing. Publish the additive calendar and clock APIs in 0.61.0 without dependency changes.
+
+**Files Changed:** `Cargo.toml`, `Cargo.lock`, `README.md`, popup example and layout tests, the ComboBox renderer and raster tests, native probe/benchmark geometry, and `docs/NATIVE_POPUPS.md`.
+
+**Validation:** The focused popup capacity regression verified that three city rows fit without scrolling and the fourth overflows at 320/384/800 logical pixels; the example's short-viewport Close hit-test also passed. Both ComboBox integration tests passed, including rounded corners in both themes and writing directions at 1×/1.5×/2×. All-target/all-feature Clippy with `-D warnings`, formatting, seven popup-latency driver unit tests, version consistency, and `git diff --check` passed. The full suite was not repeated for this commit at the user's request, and the enlarged popup was not retested in the native compositor matrix.
+
+## [2026-12-24T00:37:55-03:00] - Prototype an Uncompressed GeoNames City Catalog - 0.61.0
+
+**Context:** Let the native calendar example test a larger offline city directory without decompression, and avoid duplicate entries.
+
+**Challenge:** GeoNames has repeated projected rows and homonyms across regions. Some IANA representative cities are also present under a regional timezone or a different spelling. Passing 34,000 entries directly to the ComboBox would repeat database-sized ranking during paint and input.
+
+**Decision:** Embed a 395,618-byte versioned binary from the attributed GeoNames 2026-12-24 `cities15000` snapshot. A generator reduced 34,304 rows to 34,180 using city, country, region, and timezone identity. Decode the shared tables once, retain IANA coverage, and merge matching representatives without collapsing different cities in the same timezone. Keep administrative disambiguation for homonyms and validate pinned timezone identifiers. Cache at most 48 suggestions per edited draft and map each result back to its stable catalog index.
+
+**Files Changed:** `examples/apps/native_popup_clock/{city_binary,city_catalog,world_clocks,main}.rs`, its `tzdb/` asset and generator, `tests/native/native_popup_smoke.py`, and `docs/NATIVE_POPUPS.md`.
+
+**Validation:** First focused run caught duplicate labels where the sources disagreed (Ceuta, Vincennes, Matamoros, Petersburg). Added representative corrections and distinction by region, and retained a global unique-label assertion. Confirmed GeoNames attribution and timezone compatibility; regenerated the asset from the documented archive and verified byte identity with `cmp`. The final locked/offline `native_popup_clock` example tests (11), all-feature Clippy for the example (`-D warnings`), example build, formatting, 15 Python native-driver tests, and `git diff --check` passed. The isolated Xvfb/FRAYM smoke searched Seattle, added and removed clocks, and verified reopen (`/tmp/opencode/rutter-world-clock-ofl__21c`). Broader Rust suites were not rerun because this experiment does not change shared runtime code. This remains demo-only, with no dependencies, public API, version or lockfile changes.
+
+## [2026-12-23T23:19:40-03:00] - Refine Calendar and Search World Clock Locations - 0.61.0
+
+**Context:** Follow up item 74 with a tinted today marker, a trash action, minute-resolution world clocks, and searchable worldwide locations.
+
+**Challenge:** Hiding seconds alone does not stop `Widget::clock` from updating at second boundaries. The example's separate UTC header still needs its existing behavior, and a larger catalog must not allocate a widget for every possible city.
+
+**Decision:** Cache world-clock text in application state and refresh it on a minute-boundary wakeup only while the popup is open. Keep the UTC header independent. Use a native ComboBox to search public-domain IANA tzdata 2025b tables with 418 representative locations in 247 countries and territories, matching the existing `chrono-tz` rules. Retain stable focus paths only for previously pinned rows and give each SVG trash button a city-specific accessible label. The tint stays inside the day outline, leaving focus and other dates' selection unchanged.
+
+**Files Changed:** `src/widgets/calendar/widgets.rs`, `tests/calendar_widget_tests.rs`, `examples/apps/native_popup_clock/` (minutes, catalog, IANA tables, layout tests), `tests/native/native_popup_smoke.py`, `README.md`, and `docs/NATIVE_POPUPS.md`.
+
+**Validation:** Eight focused example tests and the focused calendar outline/fill raster test passed. The authenticated Xvfb/FRAYM top-panel smoke at 1× passed keyboard search for Iceland, add/remove, stable minute text across second ticks, and reopening (`/tmp/opencode/rutter-world-clock-ut6fn_ic`). The smoke waits for the retained city's pixels on reopen rather than assuming a fixed first-paint delay. All-target/all-feature Clippy with `-D warnings`, formatting, `git diff --check`, and 15 Python tests passed. The all-target Rust test command hit the 600-second tool limit after 11 test binaries passed; the remaining integration and example targets completed separately with the same flags. Across both runs, 30 test binaries completed: 1,754 passed, 0 failed, 44 ignored. No changes to dependencies, lockfile, version, or generated code.
+
+## [2026-12-23T10:59:47-03:00] - Calendar Today Outline and Native World Clocks - 0.61.0
+
+**Context:** Show a single persistent outline for today's date and add an editable world-clock section below the calendar in the native clock example.
+
+**Challenge:** Keep day selection and keyboard focus distinct from today's marker, and make multiple living clocks and their controls fit a scrollable popup without shifting sibling focus identities on removal.
+
+**Decision:** Keep the same composed calendar and date-picker APIs; use the system-local date for the outline, a fill for selection elsewhere, and bold digits when today is selected. Extend the existing `ClockFormat` so layout, paint and AccessKit use the same time, localized weekday/date and instant-specific UTC offset. Compose the section with a fixed catalog of ten IANA cities and keep selections in the example's state, not global toolkit state or disk. Keep the 32px panel and native popup routing; grow the scrollable popup to 384×560 logical pixels.
+
+**Files Changed:** `src/widgets/calendar/{date,widgets}.rs`, `src/widgets/time/clock.rs`, `examples/apps/native_popup_clock/`, `tests/calendar_widget_tests.rs`, native popup drivers and docs.
+
+**Validation:** Focused Rust runs passed for `calendar_widget_tests` (8), `native_popup_clock` (6), and the two `world_clock` formatting tests. Taffy tests covered 320/384/800px widths and 220px short viewports; Skia raster checks covered the date outline and clock paint in both themes at 1×/1.5×/2×. A native top-panel smoke on authenticated private Xvfb/FRAYM with software OpenGL verified calendar interactions, keyboard city choice, add/remove, ticking, persistence across reopens, and dismissal by Escape, outside click and scrolled Close. Logs: `/tmp/opencode/rutter-world-clock-oz_9lff4`. `cargo +stable test -p rutter --all-targets --all-features --locked --offline`: 1,752 passed, 44 ignored. All-target/all-feature Clippy with `-D warnings`, `cargo +stable fmt -p rutter -- --check`, the 15 native-driver Python unit tests and `git diff --check` passed.
+
+**Limits:** The updated labwc edge/scale matrix and non-Linux or physical-display acceptance were not run. The fixed demo city catalog is not saved to disk. No new dependency, lockfile, version, fork or generated changes.
+
+## [2026-12-23T02:33:55-03:00] - Prewarm Native Wayland Panel Popup Fonts - 0.61.0
 
 **Context:** Bring the successful popup font prewarm prototype into the runtime for native arbitrary-content popups from visible Wayland panels and layer surfaces.
 

@@ -107,15 +107,7 @@ impl PopupConfig {
         height: u32,
         direction: PopupDirection,
     ) -> Result<Self, PopupConfigError> {
-        if width == 0
-            || height == 0
-            || width > MAX_DIMENSION
-            || height > MAX_DIMENSION
-            || u64::from(width) * u64::from(height) > MAX_PIXELS
-        {
-            return Err(PopupConfigError::InvalidSize { width, height });
-        }
-        Ok(Self {
+        Self {
             parent,
             anchor,
             width,
@@ -124,7 +116,22 @@ impl PopupConfig {
             offset: (0, 0),
             constraints: PopupConstraints::empty(),
             grab: true,
-        })
+        }
+        .with_size(width, height)
+    }
+
+    pub(crate) fn with_size(mut self, width: u32, height: u32) -> Result<Self, PopupConfigError> {
+        if width == 0
+            || height == 0
+            || width > MAX_DIMENSION
+            || height > MAX_DIMENSION
+            || u64::from(width) * u64::from(height) > MAX_PIXELS
+        {
+            return Err(PopupConfigError::InvalidSize { width, height });
+        }
+        self.width = width;
+        self.height = height;
+        Ok(self)
     }
 
     /// Selects required input grabbing (the default) or explicit non-grabbing behavior.

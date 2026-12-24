@@ -188,13 +188,17 @@ impl WindowConfig {
     /// The runtime validates the live parent and rejects conflicting roles/geometry hints.
     /// Decorations and interactive resizing are disabled for this native role.
     pub fn with_popup(mut self, popup: super::PopupConfig) -> Self {
-        self.popup = Some(Box::new(popup));
+        self.set_popup(popup);
         self
     }
 
     /// Returns the validated popup request, if selected.
     pub fn popup(&self) -> Option<&super::PopupConfig> {
         self.popup.as_deref()
+    }
+
+    pub(crate) fn set_popup(&mut self, popup: super::PopupConfig) {
+        self.popup = Some(Box::new(popup));
     }
 
     pub(crate) fn validate_popup(&self) -> Result<(), super::PopupConfigError> {

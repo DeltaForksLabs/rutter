@@ -93,8 +93,14 @@ metrics rather than assuming the request was granted unchanged.
 
 Parent size, scale, movement, output/metrics changes and hiding close the child.
 The application receives `surface_closed` and may **close/recreate** with a fresh
-anchor after the parent configure. There is no public reposition command and
-no dependency on newer `xdg_popup.reposition` protocol versions.
+anchor after the parent configure. To change only the size of a live popup,
+implement `MultiWindowAppLogic::popup_size`. The runner requests a new layout
+only when the desired logical size changes, retaining the anchor, native
+surface, focus and original grab. Use `SurfaceRequest` for the initial size
+and `SurfaceMetrics` for the actual configured geometry. On Wayland, live
+resize needs `xdg_popup` v3; older compositors keep the configured size and
+can still use scrollable content. This does not change initial-open support
+or expose general repositioning.
 
 ## Input and dismissal
 
@@ -291,11 +297,23 @@ pixel evidence. Public APIs, dependencies, versions and fork sources are unchang
 
 Run `cargo run --example native_popup_clock -- top` (or `bottom`, `left`,
 `right`) in a disposable graphical session. Click the clock icon on the thin
-32-logical-pixel panel. The child shows a UTC `HH:MM:SS` clock and an immediately
-visible, interactive Portuguese calendar, plus a Close button. The clock uses
-the ordinary second-boundary runner scheduling. No system time or settings are
-modified. The example explicitly selects on-demand, not exclusive, panel keyboard
-input for Escape. Actual popup presence is tracked through lifecycle callbacks.
+32-logical-pixel panel. The child shows a UTC `HH:MM:SS` clock, an
+interactive Portuguese calendar and a **Relógios mundiais** section below it.
+Search by city or country in the ComboBox, choose a result, and press
+**Adicionar**; the trash button removes that city's clock. The offline
+[IANA + experimental GeoNames catalog](../examples/apps/native_popup_clock/tzdb/README.md)
+includes more than 34,000 localities. Refine the search to see past the
+48-result limit. The example starts with
+São Paulo and keeps the list across popup reopens for the lifetime of the
+process. The 384px-wide popup grows and shrinks with the list, up to three
+visible clocks at its 768px maximum requested height; further clocks scroll.
+Short outputs can configure a shorter popup and scroll sooner. Each world
+clock shows local `HH:MM`, weekday, date and the current
+UTC offset. World-clock text is refreshed once per minute while the popup is
+open, independent of the demo's existing seconds on the UTC header. Scroll
+to reach additional rows and **Close**. No system time or settings are modified.
+The example explicitly selects on-demand, not exclusive, panel keyboard input for Escape.
+Actual popup presence is tracked through lifecycle callbacks.
 
 Deterministic tests cover request validation, all four direction mappings,
 exact flags, 1x/1.25x/2x logical conversion, physical budgets, parent containment,
@@ -304,14 +322,18 @@ replacement, parent configure, child-first release and suspend/reopen. Runtime
 tests reuse in-memory windows and raster fixtures; engine construction requires
 the same isolated clipboard service as the existing runner tests.
 
-The owned-display probe below passed on labwc 0.7.1 at all four panel edges and
-1x/1.25x/2x output scales (12 scenarios, three opens each). It runs the real
-example, checks protocol role/grab and layer-parent association, reads configured
-bounds after slide constraints, and samples the nested compositor's actual pixels
-for ticking, month navigation and day selection. XTEST is sent only to its owned
-Xvfb host; labwc delivers genuine Wayland seat input. It checks Escape,
-outside-client dismissal, explicit Close and reopening. The example's `(0, 0)`
-anchor exercises a panel corner; this is not every possible corner anchor.
+Before world clocks were added, the owned-display probe below passed on labwc
+0.7.1 at all four panel edges and 1x/1.25x/2x output scales (12 scenarios,
+three opens each). It runs the real example, checks protocol role/grab and
+layer-parent association, reads configured bounds after slide constraints, and
+samples nested compositor pixels for ticking, month navigation and day
+selection. The updated probe also searches for a city by keyboard, verifies
+live growth on add and shrinkage on remove without a new native role or grab,
+and checks that the new clock persists on reopen.
+XTEST is sent only to its owned Xvfb host; labwc delivers genuine Wayland seat
+input. The probe checks Escape, outside-client dismissal and explicit Close
+after scrolling. The example's `(0, 0)` anchor exercises a panel corner; this is
+not every possible corner anchor.
 
 ```bash
 CARGO_BUILD_JOBS=2 cargo build --locked --offline --example native_popup_clock

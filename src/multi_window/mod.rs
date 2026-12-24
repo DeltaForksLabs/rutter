@@ -319,6 +319,19 @@ pub trait MultiWindowAppLogic {
     fn next_wakeup(_state: &Self::State, _now: Instant) -> Option<Instant> {
         None
     }
+
+    /// Optionally controls the logical size of an already-open native popup.
+    ///
+    /// After applying window commands, the runner compares this size with the
+    /// last request and adjusts the same popup and anchor without a new grab.
+    /// Return `None` to leave its requested size unchanged. Use the open
+    /// request for initial size and [`SurfaceMetrics`] for configured size;
+    /// the compositor may constrain it or ignore live resizing (Wayland
+    /// requires `xdg_popup` v3). No other window roles are affected.
+    fn popup_size(_state: &Self::State, _surface: SurfaceId) -> Option<WindowSize> {
+        None
+    }
+
     /// Handles one due application wakeup on Rutter's event-loop thread.
     ///
     /// Return normal [`SurfaceCommand`] values to redraw or change affected surfaces, then return

@@ -158,7 +158,12 @@ fn combo_box_annotations_body_and_indicator_are_contained_across_themes_scales_a
                         assert_ne!(
                             pixels.get_color((((x + 10.0) * scale) as i32, (42.0 * scale) as i32)),
                             theme.surface,
-                            "square backing is distinct from the input surface"
+                            "toggle backing is distinct from the input surface"
+                        );
+                        assert_eq!(
+                            pixels.get_color((((x - 16.0) * scale) as i32, (26.0 * scale) as i32)),
+                            theme.surface,
+                            "rounded toggle leaves its corner unpainted at {scale}x",
                         );
                         let chevron: Vec<_> = ((37.0 * scale) as i32..(48.0 * scale) as i32)
                             .flat_map(|y| {

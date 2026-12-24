@@ -32,6 +32,12 @@ class PopupLatencyTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unexpected native popup geometry"):
             bench.configured_popup(CONFIGURED.replace("0, 36, 384, 448", "1400, 36, 384, 448"))
 
+    def test_accepts_the_taller_world_clock_example(self):
+        for height in (560, *bench.POPUP_HEIGHTS):
+            popup = bench.configured_popup(CONFIGURED.replace("384, 448", f"384, {height}"))
+            self.assertEqual(popup.height, height)
+            self.assertEqual(popup.sample_rect(), (12, 50, 180, 22))
+
     def test_clear_buffer_is_not_visible_ink(self):
         self.assertFalse(bench.clock_ink([100] * 50))
         self.assertTrue(bench.clock_ink([0, 10, 50, 100] * 25))

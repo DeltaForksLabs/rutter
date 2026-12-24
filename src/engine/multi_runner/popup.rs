@@ -102,6 +102,42 @@ impl<A: MultiWindowAppLogic + 'static> MultiWindowRunner<A> {
             .find_map(|(surface, config)| config.popup().map(|_| *surface))
     }
 
+    pub(super) fn synchronize_popup_size(&mut self) -> Result<(), MultiWindowRunError> {
+        let Some(surface) = self.arbitrary_popup() else {
+            return Ok(());
+        };
+        let Some(size) = A::popup_size(&self.canonical_state, surface) else {
+            return Ok(());
+        };
+        let popup = *self.config_for(surface)?.popup().expect("registered popup");
+        let dimensions = (size.width(), size.height());
+        if popup.logical_size() == dimensions {
+            return Ok(());
+        }
+        let fail = |reason| popup_error(surface, popup, reason);
+        let requested = popup
+            .with_size(dimensions.0, dimensions.1)
+            .map_err(|error| fail(error.to_string()))?;
+        let parent = self
+            .surface_runners
+            .get(&popup.parent())
+            .and_then(RutterRunner::native_window)
+            .ok_or_else(|| fail("resize requires a live native parent".into()))?;
+        let window = self
+            .surface_runners
+            .get(&surface)
+            .and_then(RutterRunner::native_window)
+            .ok_or_else(|| fail("resize requires a live native popup".into()))?;
+        validate_requested_allocation(requested, parent.scale_factor()).map_err(fail)?;
+        validate_requested_allocation(requested, window.scale_factor()).map_err(fail)?;
+        request_popup_layout(window, requested).map_err(fail)?;
+        self.surface_configs
+            .get_mut(&surface)
+            .expect("registered popup")
+            .set_popup(requested);
+        Ok(())
+    }
+
     pub(super) fn popup_keyboard_target(
         &self,
         source: SurfaceId,
@@ -266,6 +302,23 @@ impl<A: MultiWindowAppLogic + 'static> MultiWindowRunner<A> {
             && point.x < f64::from(x) + f64::from(width)
             && point.y < f64::from(y) + f64::from(height)
     }
+}
+
+fn request_popup_layout(
+    window: &dyn winit::window::Window,
+    popup: PopupConfig,
+) -> Result<(), String> {
+    let (width, height) = popup.logical_size();
+    if let Some(size) = window.request_popup_layout(
+        popup.positioner(),
+        LogicalSize::new(f64::from(width), f64::from(height)).into(),
+    ) {
+        validate_native_popup_size(size)?;
+    }
+    // Do not substitute the request for the configured geometry. The existing
+    // resize event owns buffer allocation and application metrics.
+    window.request_redraw();
+    Ok(())
 }
 
 fn is_popup_escape(event: &WindowEvent) -> bool {

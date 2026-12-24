@@ -20,6 +20,9 @@ from layer_shell_smoke import HostInput, host_window, stop, wait_for
 
 
 WIDTH, HEIGHT = 1600, 1200
+POPUP_HEIGHTS = (580, 620, 694, 768)
+POPUP_HEIGHT = POPUP_HEIGHTS[-1]
+POPUP_CONFIGURE = re.compile(r"xdg_popup[#@]\d+\.configure\((-?\d+), (-?\d+), (\d+), (\d+)\)")
 
 
 class PopupInput(HostInput):
@@ -30,6 +33,11 @@ class PopupInput(HostInput):
 
     def button(self, pressed):
         assert self.xt.XTestFakeButtonEvent(self.display, 1, int(pressed), 0)
+        self.x.XFlush(self.display)
+
+    def scroll_down(self):
+        for pressed in (1, 0):
+            assert self.xt.XTestFakeButtonEvent(self.display, 5, pressed, 0)
         self.x.XFlush(self.display)
 
     def key(self, symbol):
@@ -74,6 +82,7 @@ def check_example(host, env, binary, edge, scale, log_path):
         # Backend selection may probe and retire an initial parent role. Opening
         # the actual child must not allocate any further layer roles.
         parent_roles = len(re.findall(r"get_layer_surface\(", trace()))
+        retained_city = None
         for cycle in range(3):
             before = len(re.findall(r"get_popup\(new id xdg_popup", trace()))
             host.move(*anchor)
@@ -85,10 +94,12 @@ def check_example(host, env, binary, edge, scale, log_path):
             finally:
                 host.button(False)
             time.sleep(0.5)
-            configures = re.findall(r"xdg_popup[#@]\d+\.configure\((-?\d+), (-?\d+), (\d+), (\d+)\)", trace())
+            configures = POPUP_CONFIGURE.findall(trace())
             assert configures, trace()
             x, y, width, height = map(int, configures[-1])
-            assert (width, height) == (384, 448), configures[-1]
+            assert width == 384 and 552 <= height <= POPUP_HEIGHT, configures[-1]
+            if scale == 1.0:
+                assert height == POPUP_HEIGHTS[1], configures[-1]
             origin = (parent[0] + round(x * scale), parent[1] + round(y * scale))
             assert 0 <= origin[0] <= WIDTH - round(width * scale)
             assert 0 <= origin[1] <= HEIGHT - round(height * scale)
@@ -105,6 +116,20 @@ def check_example(host, env, binary, edge, scale, log_path):
                 host.move(*anchor)
                 time.sleep(0.2)
 
+            def resize_at(dx, dy, requested_height):
+                nonlocal origin, height
+                before_resize = len(POPUP_CONFIGURE.findall(trace()))
+                click(dx, dy)
+                wait_for(lambda: len(POPUP_CONFIGURE.findall(trace())) > before_resize,
+                         "live popup resize receives a configure")
+                new_x, new_y, configured_width, height = map(int, POPUP_CONFIGURE.findall(trace())[-1])
+                assert configured_width == width and 552 <= height <= requested_height
+                if scale == 1.0:
+                    assert height == requested_height
+                origin = (parent[0] + round(new_x * scale), parent[1] + round(new_y * scale))
+                assert 0 <= origin[0] <= WIDTH - round(width * scale)
+                assert 0 <= origin[1] <= HEIGHT - round(height * scale)
+
             if cycle == 0:
                 clock_before = sample((12, 12, 360, 38))
                 wait_for(lambda: sample((12, 12, 360, 38)) != clock_before, "visible HH:MM:SS ticking", timeout=4)
@@ -114,8 +139,10 @@ def check_example(host, env, binary, edge, scale, log_path):
                 days_before = sample((20, 132, 344, 236))
                 click(44, 190)  # An in-month day in the second calendar week.
                 assert sample((20, 132, 344, 236)) != days_before, "selected day did not repaint"
+                retained_city = check_world_clocks(host, click, sample, resize_at)
                 host.key("Escape")
             elif cycle == 1:
+                wait_for(lambda: sample(CITY_NAME) == retained_city, "retained city paints on reopen")
                 outside = next((px, py) for px, py in [(800, 600), (10, 1190), (1590, 1190)]
                                if not (origin[0] <= px < origin[0] + width * scale and origin[1] <= py < origin[1] + height * scale))
                 host.move(*outside)
@@ -123,7 +150,12 @@ def check_example(host, env, binary, edge, scale, log_path):
                 time.sleep(0.15)
                 host.button(False)
             else:
-                click(180, 410)  # The example's explicit Close button.
+                host.move(origin[0] + round(180 * scale), origin[1] + round((height - 35) * scale))
+                for _ in range(5):
+                    host.scroll_down()
+                    time.sleep(0.15)
+                time.sleep(0.3)
+                click(180, height - 30)  # Close aligns to the bottom, including after scrolling.
             wait_for(lambda: len(re.findall(r"xdg_popup[#@]\d+\.destroy\(\)", trace())) > cycle, "popup dismissal and route retirement")
             assert client.poll() is None, trace()
         output = trace()
@@ -131,9 +163,40 @@ def check_example(host, env, binary, edge, scale, log_path):
         assert len(re.findall(r"get_popup\(new id xdg_popup[#@]\d+, nil,", output)) == 3
         assert len(re.findall(r"zwlr_layer_surface_v1[#@]\d+\.get_popup\(", output)) == 3
         assert "error in client communication" not in output.lower()
-        print(f"PASS: {edge} at {scale}x: native role/grab, configured bounds, ticking, month/day pixels, Escape/outside/Close and reopen", flush=True)
+        print(f"PASS: {edge} at {scale}x: native role/grab, bounds, ticking, month/day pixels, live resize on add/remove, Escape/outside/Close and reopen", flush=True)
     finally:
         stop(client)
+
+
+CITY_NAME = (12, 503, 192, 24)
+CITY_TIME = (12, 534, 255, 18)
+
+
+def check_world_clocks(host, click, sample, resize_at):
+    original_city = sample(CITY_NAME)
+    # Do not straddle a real minute boundary when checking that second ticks
+    # from the demo's UTC header leave the world-clock text unchanged.
+    if (remaining := 60 - time.time() % 60) < 3:
+        time.sleep(remaining + 0.4)
+    original_time = sample(CITY_TIME)
+    assert len(set(original_time)) > 3, "first city's time must paint"
+    time.sleep(1.2)
+    assert sample(CITY_TIME) == original_time, "world clock repainted with seconds"
+
+    initial_option = sample((20, 459, 165, 20))
+    click(90, 470)
+    for key in "seattle":
+        host.key(key)
+    host.key("Down")
+    host.key("Return")
+    wait_for(lambda: sample((20, 459, 165, 20)) != initial_option, "search fills the city field")
+
+    resize_at(322, 470, POPUP_HEIGHTS[2])  # Add the chosen city.
+    resize_at(354, 515, POPUP_HEIGHTS[1])  # Trash icon for the original city.
+    wait_for(lambda: sample(CITY_NAME) != original_city, "next city moves into the first row")
+    replacement_time = sample(CITY_TIME)
+    assert replacement_time != original_time and len(set(replacement_time)) > 3, "added city has a different painted time"
+    return sample(CITY_NAME)
 
 
 def main():

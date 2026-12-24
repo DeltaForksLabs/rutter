@@ -1,7 +1,8 @@
 // Copyright (c) DeltaForks Labs
 // Licensed under the MIT License OR Apache 2.0.
 
-use taffy::prelude::Style;
+use skia_safe::Color;
+use taffy::prelude::{Rect, Style};
 
 use super::styles::{
     CALENDAR_DAY_HEIGHT, CALENDAR_WEEKDAY_HEIGHT, calendar_cell_style, calendar_content_style,
@@ -21,6 +22,7 @@ impl<'a, Msg> Widget<'a, Msg> {
     /// Creates a standalone single-date calendar with English labels.
     ///
     /// The visible month and selected date remain controlled by application state.
+    /// The system's local date receives the only persistent day outline.
     ///
     /// ```rust
     /// use rutter::{CalendarDate, CalendarMonth, Widget};
@@ -147,8 +149,14 @@ impl<'a, Msg> Widget<'a, Msg> {
         config: CalendarConfig<'a>,
         style: Style,
     ) -> Self {
-        let children =
-            calendar_sections(visible_month, selected, on_select, on_month_change, config);
+        let children = calendar_sections(
+            visible_month,
+            selected,
+            CalendarDate::today().ok(),
+            on_select,
+            on_month_change,
+            config,
+        );
         Self::Container {
             child: Box::new(Self::Column {
                 children,
@@ -357,6 +365,7 @@ impl<'a, Msg> Widget<'a, Msg> {
 fn calendar_sections<'a, Msg>(
     visible_month: CalendarMonth,
     selected: Option<CalendarDate>,
+    today: Option<CalendarDate>,
     on_select: &dyn Fn(CalendarDate) -> Msg,
     on_month_change: &dyn Fn(CalendarMonth) -> Msg,
     config: CalendarConfig<'a>,
@@ -367,6 +376,7 @@ fn calendar_sections<'a, Msg>(
     sections.extend(calendar_weeks(
         visible_month,
         selected,
+        today,
         on_select,
         on_month_change,
         config,
@@ -509,6 +519,7 @@ fn calendar_weekday_heading<'a, Msg>(label: &str) -> Widget<'a, Msg> {
 fn calendar_weeks<'a, Msg>(
     visible_month: CalendarMonth,
     selected: Option<CalendarDate>,
+    today: Option<CalendarDate>,
     on_select: &dyn Fn(CalendarDate) -> Msg,
     on_month_change: &dyn Fn(CalendarMonth) -> Msg,
     config: CalendarConfig<'a>,
@@ -519,7 +530,14 @@ fn calendar_weeks<'a, Msg>(
             children: week
                 .iter()
                 .map(|cell| {
-                    calendar_day_button(*cell, visible_month, selected, on_select, on_month_change)
+                    calendar_day_button(
+                        *cell,
+                        visible_month,
+                        selected,
+                        today,
+                        on_select,
+                        on_month_change,
+                    )
                 })
                 .collect(),
             style: calendar_row_style(CALENDAR_DAY_HEIGHT),
@@ -531,13 +549,16 @@ fn calendar_day_button<'a, Msg>(
     cell: CalendarGridCell,
     visible_month: CalendarMonth,
     selected: Option<CalendarDate>,
+    today: Option<CalendarDate>,
     on_select: &dyn Fn(CalendarDate) -> Msg,
     on_month_change: &dyn Fn(CalendarMonth) -> Msg,
 ) -> Widget<'a, Msg> {
-    let variant = if cell.date.is_some_and(|date| selected == Some(date)) {
-        ButtonVariant::Primary
-    } else if cell.is_visible_month {
+    let is_today = cell.date.is_some_and(|date| today == Some(date));
+    let is_selected = cell.date.is_some_and(|date| selected == Some(date));
+    let variant = if is_today {
         ButtonVariant::Ghost
+    } else if is_selected {
+        ButtonVariant::Primary
     } else {
         ButtonVariant::Text
     };
@@ -550,20 +571,38 @@ fn calendar_day_button<'a, Msg>(
     Widget::ButtonContent {
         label: text,
         child: Box::new(Widget::Container {
-            child: Box::new(Widget::Text {
-                content: text.into(),
-                style: calendar_label_text_style(),
-                color: None,
-                size: 16.0,
-            }),
+            child: Box::new(calendar_day_label(
+                text,
+                is_today && is_selected,
+                cell.is_visible_month || is_today || is_selected,
+            )),
             style: calendar_day_content_style(),
-            color: None,
-            radius: 0.0,
+            color: is_today.then_some(Color::from_argb(42, 73, 129, 230)),
+            radius: if is_today { 5.0 } else { 0.0 },
         }),
         on_press,
-        style: calendar_cell_style(CALENDAR_DAY_HEIGHT),
+        style: Style {
+            // Leave the Ghost frame exposed around the tinted interior.
+            padding: Rect::length(if is_today { 1.0_f32 } else { 0.0_f32 }),
+            ..calendar_cell_style(CALENDAR_DAY_HEIGHT)
+        },
         color: None,
         variant,
+    }
+}
+
+fn calendar_day_label<'a, Msg>(text: &'a str, bold: bool, full_size: bool) -> Widget<'a, Msg> {
+    if bold {
+        return Widget::rich_text(
+            RichText::from_span(RichTextSpan::borrowed(text).bold()),
+            calendar_label_text_style(),
+        );
+    }
+    Widget::Text {
+        content: text.into(),
+        style: calendar_label_text_style(),
+        color: None,
+        size: if full_size { 16.0 } else { 14.0 },
     }
 }
 

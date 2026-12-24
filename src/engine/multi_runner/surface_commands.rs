@@ -14,6 +14,7 @@ impl<A: MultiWindowAppLogic + 'static> MultiWindowRunner<A> {
                 return Ok(());
             }
         }
+        self.synchronize_popup_size()?;
         self.exit_if_no_surfaces(event_loop);
         Ok(())
     }

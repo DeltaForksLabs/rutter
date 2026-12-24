@@ -250,6 +250,7 @@ fn localized_calendar_labels_match_complete_unbounded_reference_rasters() {
 
 #[test]
 fn compact_calendar_days_preserve_labels_variants_focus_and_hit_messages() {
+    let today = CalendarDate::today().unwrap();
     for width in [272, 320, 340, 800] {
         let widget = regression_calendar(width, CalendarLabels::PORTUGUESE, 5);
         let (tree, root) = layout_calendar(&widget, width);
@@ -282,10 +283,10 @@ fn compact_calendar_days_preserve_labels_variants_focus_and_hit_messages() {
                 assert_eq!(*label, date.day().to_string());
                 assert_eq!(
                     *variant,
-                    if date.day() == 28 && date.month() == 5 {
-                        ButtonVariant::Primary
-                    } else if date.month() == 5 {
+                    if *date == today {
                         ButtonVariant::Ghost
+                    } else if date.day() == 28 && date.month() == 5 {
+                        ButtonVariant::Primary
                     } else {
                         ButtonVariant::Text
                     }
@@ -312,6 +313,73 @@ fn compact_calendar_days_preserve_labels_variants_focus_and_hit_messages() {
             }
         }
         assert_eq!(focus_ids.len(), 42);
+    }
+}
+
+#[test]
+fn only_today_has_an_idle_outline_and_selection_is_independent() {
+    let today = CalendarDate::today().unwrap();
+    let month = today.calendar_month();
+    let day = |number| CalendarDate::new(today.year(), today.month(), number).unwrap();
+    let ordinary = day(if today.day() != 1 { 1 } else { 2 });
+    let selected = day(if today.day() != 3 { 3 } else { 4 });
+    let widget = Widget::calendar(
+        month,
+        Some(selected),
+        Msg::Select,
+        Msg::Navigate,
+        calendar_style(),
+    );
+    let (tree, root) = layout_calendar(&widget, 340);
+    let Widget::Container { child, .. } = &widget else {
+        unreachable!()
+    };
+    let Widget::Column { children, .. } = child.as_ref() else {
+        unreachable!()
+    };
+    let content = tree.children(root).unwrap()[0];
+    let sections = tree.children(content).unwrap();
+    let day_rect = |wanted| {
+        for (week, &node) in children[2..].iter().zip(&sections[2..]) {
+            let Widget::Row { children, .. } = week else {
+                unreachable!()
+            };
+            for (day, node) in children.iter().zip(tree.children(node).unwrap()) {
+                if matches!(day, Widget::ButtonContent { on_press: Msg::Select(date), .. } if *date == wanted)
+                {
+                    return absolute_rect(&tree, node);
+                }
+            }
+        }
+        panic!("missing {wanted}");
+    };
+    for theme in [Theme::light(), Theme::dark()] {
+        for scale in [1.0, 1.5, 2.0] {
+            let mut raster =
+                surfaces::raster_n32_premul(((340.0 * scale) as i32, (330.0 * scale) as i32))
+                    .unwrap();
+            raster.canvas().clear(theme.surface);
+            raster.canvas().scale((scale, scale));
+            draw_test_tree(
+                raster.canvas(),
+                &tree,
+                root,
+                &widget,
+                &HashMap::new(),
+                &theme,
+                scale,
+            );
+            let pixels = raster.peek_pixels().unwrap();
+            let at = |x: f32, y: f32| pixels.get_color(((x * scale) as i32, (y * scale) as i32));
+            let current = day_rect(today);
+            let plain = day_rect(ordinary);
+            let chosen = day_rect(selected);
+            assert_ne!(at(current.left, current.center_y()), theme.surface);
+            assert_ne!(at(current.left + 4.0, current.center_y()), theme.surface);
+            assert_eq!(at(plain.left, plain.center_y()), theme.surface);
+            assert_eq!(at(plain.left + 4.0, plain.center_y()), theme.surface);
+            assert_eq!(at(chosen.left + 4.0, chosen.center_y()), theme.primary);
+        }
     }
 }
 
@@ -494,6 +562,8 @@ fn assert_calendar_labels(
         };
         let foreground = if selected {
             theme.on_primary
+        } else if plain && size == 16.0 {
+            Theme::alpha(theme.on_surface, 180)
         } else {
             theme.on_surface
         };

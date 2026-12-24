@@ -22,7 +22,7 @@ import time
 
 from layer_shell_smoke import stop, wait_for
 from minimized_surface_smoke import owned_fraym_session, supervise
-from native_popup_smoke import HEIGHT, WIDTH
+from native_popup_smoke import HEIGHT, POPUP_HEIGHTS, WIDTH
 
 
 OPEN_MARKER = re.compile(r"^RUTTER_POPUP_OPEN_NS (\d+)$", re.M)
@@ -72,7 +72,8 @@ def configured_popup(trace: str) -> ConfiguredPopup | None:
         return None
     result = ConfiguredPopup(int(requests[0]), role, *map(int, configure.groups()))
     x, y, width, height = result.x, result.y, result.width, result.height
-    if (width, height) != (384, 448) or x < 0 or y < 32 or x + width > WIDTH or y + height > HEIGHT:
+    if (width != 384 or height not in (448, 560, *POPUP_HEIGHTS) or x < 0 or y < 32
+            or x + width > WIDTH or y + height > HEIGHT):
         raise RuntimeError(f"unexpected native popup geometry: {result}")
     return result
 
